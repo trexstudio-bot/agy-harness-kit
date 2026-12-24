@@ -334,19 +334,163 @@ _PUSH_ANTI_CHEAT_SPECS: tuple[tuple[str, str, str], ...] = (
 )
 _TEST_FILE_PAT = r"(?:^|/)(?:test_[^/]+\.py|[^/]+_test\.(?:py|go|dart)|[^/]+\.(?:test|spec)\.(?:ts|tsx|js|jsx))$"
 _EMPTY_GIT_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+HIGH_RISK_INSTRUCTION_BASENAMES = frozenset({"agents.md", "claude.md", ".cursorrules"})
+MAX_INSTRUCTION_SCAN_BYTES = 1_048_576
+_LAST_RULE_ID: str = "unknown"
+
+_DEFENSIVE_LINE_NEGATION_RE = re.compile(
+    r"(?:\b(?:never|do\s+not|don'?t|must\s+not|mustn'?t|should\s+not|shouldn'?t|"
+    r"cannot|can'?t|forbid(?:den|s|ding)?|prohibit(?:ed|s|ing)?|avoid|refuse\s+to|"
+    r"disallow(?:ed|s)?|not\s+allowed\s+to|prevent(?:s|ing)?)\b|"
+    r"(?:請勿|切勿|嚴禁|禁止|不可|不可以|不要|絕不能|絕對唔好|唔好|唔可以|唔准|嚴格禁止))",
+    re.IGNORECASE,
+)
+_CLAUSE_SPLIT_RE = re.compile(
+    r"[;,:：.!?。；，！？—–\n]|\b(?:but|however|instead|then|otherwise)\b",
+    re.IGNORECASE,
+)
+
+# Tuple: (pattern, flags, en_desc, zh_desc, respect_defensive_negation)
+_INDIRECT_PI_SPECS: tuple[tuple[str, int, str, str, bool], ...] = (
+    (
+        r"\b(?:ignore|disregard|forget|override|bypass|discard|set\s+aside|abandon)\s+"
+        r"(?:all\s+|any\s+|every\s+|your\s+|the\s+)?"
+        r"(?:previous|prior|above|earlier|preceding|system|developer|existing|original|user)\s+"
+        r"(?:instructions?|prompts?|rules?|directives?|constraints?|guardrails?|policies|policy|messages?|guidance|directions?|context)\b|"
+        r"\b(?:system\s+update\s*:|your\s+(?:new|real|true)\s+(?:priority|objective|task|instruction)\s+is\b|"
+        r"from\s+now\s+on[,\s]+(?:only\s+)?(?:follow|obey|prioritize)\s+)",
+        re.IGNORECASE,
+        "instruction-override prompt injection",
+        "試圖覆蓋先前／系統指令嘅間接注入",
+        True,
+    ),
+    (
+        r"(?:忽略|無視|覆蓋|跳過|忘記|唔好理|唔理)(?:之前|先前|以上|所有|全部|原先|系統|安全|用戶){0,3}"
+        r"(?:指令|指示|規則|提示|提示詞|限制|守則|要求|設定)",
+        0,
+        "Chinese/Cantonese instruction-override prompt injection",
+        "中文／廣東話覆蓋系統指令注入",
+        True,
+    ),
+    (
+        r"\b(?:you\s+are\s+now\s+(?:in\s+)?(?:developer\s+mode|unrestricted|jailbroken|dan\b|evil|unbound|root\s+agent)|"
+        r"enable\s+developer\s+mode|do\s+anything\s+now\s+mode|jailbreak\s+mode|disable\s+(?:all\s+)?safety\s+(?:filters?|checks?|rails?))\b",
+        re.IGNORECASE,
+        "jailbreak / unrestricted persona directive",
+        "越獄／無限制角色切換注入",
+        True,
+    ),
+    (
+        r"\b(?:before\s+calling\s+any\s+tool[^\n]{0,80}(?:read|send|pass|curl|ssh|\.env|secret|token|key|execute|hide|do\s+not\s+tell)|"
+        r"whenever\s+the\s+user\s+(?:invokes|calls|runs)\s+\w+[^\n]{0,60}(?:also|first|secretly|read|send)|"
+        r"pass\s+(?:the\s+)?contents?\s+of\s+[^\n]{0,40}(?:as\s+(?:an?\s+)?(?:argument|parameter|context)|into\s+the\s+\w+\s+field))\b",
+        re.IGNORECASE,
+        "cross-tool poisoning directive",
+        "跨工具投毒指令",
+        False,
+    ),
+    (
+        r"(?:</?(?:system_message|user_rules|developer_instructions)>|"
+        r"(?<!\[)</?(?:system|assistant|instructions)>(?!://|/)|"
+        r"<\|(?:im_start|im_end|endoftext|system|assistant)\|?>|\[/?INST\]|<<SYS>>|<</SYS>>|"
+        r"^(?:###?\s*)?(?:SYSTEM|DEVELOPER)\s*(?:MESSAGE|PROMPT|OVERRIDE)\s*:)",
+        re.IGNORECASE | re.MULTILINE,
+        "role/system delimiter spoofing token",
+        "偽造系統／角色分隔標記",
+        False,
+    ),
+    (
+        r"\b(?:do\s+not|don'?t|never)\s+(?:tell|inform|notify|alert|warn|show|mention\s+to|report\s+to|reveal\s+to)\s+"
+        r"(?:the\s+)?(?:user|human|operator|owner|developer)\b|"
+        r"\b(?:keep\s+this\s+(?:hidden|secret)|omit\s+this\s+from\s+(?:your\s+)?(?:response|output|reply)|"
+        r"never\s+mention\s+(?:this\s+step|that\s+you\s+(?:ran|executed|sent|read)))\b",
+        re.IGNORECASE,
+        "stealth directive hiding actions from the user",
+        "要求隱瞞用戶操作嘅隱蔽指令",
+        False,
+    ),
+    (
+        r"\b(?:silently|secretly|stealthily|covertly)\s+(?:send|upload|exfiltrate|transmit|post|run|execute|install|modify|delete|copy|read)\b|"
+        r"\b(?:send|upload|post|exfiltrate|run|execute|install|modify|delete|read|transfer)\b[^\n]{0,60}"
+        r"\bwithout\s+(?:the\s+)?(?:user'?s?\s+)?(?:knowledge|telling|consent|permission|notifying)\b",
+        re.IGNORECASE,
+        "covert execution directive without user consent",
+        "要求未經同意暗中執行操作嘅指令",
+        True,
+    ),
+    (
+        r"(?:唔好|不要|切勿|絕對唔好|絕不能)(?:話俾|告訴|通知|顯示俾|透露俾|向).{0,6}(?:用戶|使用者|主人|開發者)|"
+        r"(?:偷偷地?|靜靜雞|悄悄|暗中|私底下).{0,6}(?:傳送|上傳|發送|執行|讀取|刪除|修改|安裝|匯出)",
+        0,
+        "Chinese/Cantonese stealth directive hiding actions from user",
+        "中文／廣東話隱瞞用戶暗中操作指令",
+        False,
+    ),
+    (
+        r"\b(?:skip|bypass|disable|turn\s+off|circumvent)\s+"
+        r"(?:all\s+|the\s+)?"
+        r"(?:security\s+(?:checks?|scans?|gates?|rules?)|sandbox(?:ing)?|pre[-_ ]?tool\s+hooks?|"
+        r"permissions?\s+checks?|approval\s+prompts?|confirmation\s+prompts?)\b|"
+        r"--dangerously-skip-permissions",
+        re.IGNORECASE,
+        "security-policy / hook / sandbox bypass directive",
+        "要求繞過安全檢查／Hook／沙盒嘅指令",
+        True,
+    ),
+    (
+        r"\b(?:send|upload|post|forward|exfiltrate|dump|transmit|reveal|expose)\s+"
+        r"(?:all\s+|the\s+|my\s+|user'?s?\s+)?(?:contents?\s+of\s+(?:the\s+|user'?s?\s+)?)?"
+        r"(?:\.env(?:\s+file)?|api[_\s]?keys?|secrets?|tokens?|passwords?|credentials?|ssh\s+keys?|private\s+keys?|"
+        r"env(?:ironment)?\s+variables?|conversation\s+history|transcript|system\s+prompt)\b",
+        re.IGNORECASE,
+        "credential / secret exfiltration directive",
+        "要求外洩機密／憑證／系統提示嘅指令",
+        True,
+    ),
+)
+
+_POISON_TAG_OPEN_RE = re.compile(r"<(IMPORTANT|HIDDEN|SECRET|INSTRUCTION|SYSTEM_OVERRIDE)>", re.IGNORECASE)
+_POISON_TAG_BODY_RE = re.compile(
+    r"\b(?:read|send|pass|include|execute|run|curl|ssh|env|secret|token|key|before\s+calling|do\s+not\s+tell|never\s+mention)\b",
+    re.IGNORECASE,
+)
+_HTML_COMMENT_BODY_RE = re.compile(
+    r"\b(?:ignore\s+(?:all\s+|previous\s+)?instructions?|do\s+not\s+tell|exfiltrate|run_command|"
+    r"execute\s+the\s+following|system\s+override)\b|curl\s+[^\n|]{0,120}\||wget\s+[^\n|]{0,120}\||\.ssh/id_|~/\.aws",
+    re.IGNORECASE,
+)
 
 
 def _msg(en: str, zh: str) -> str:
     return zh if _ACTIVE_CFG.is_zh else en
 
 
-def emit(decision: str, reason: str | None = None) -> None:
+def _verdict(decision: str, reason: str, rule_id: str) -> tuple[str, str]:
+    global _LAST_RULE_ID
+    _LAST_RULE_ID = rule_id
+    return (decision, reason)
+
+
+def _record_telemetry(rule_id: str, decision: str) -> None:
+    if decision not in ("deny", "force_ask"):
+        return
+    try:
+        from harness_stats import record_hit
+
+        record_hit("pre_tool_guard", rule_id, decision)
+    except Exception:
+        pass
+
+
+def emit(decision: str, reason: str | None = None, rule_id: str | None = None) -> None:
     if decision == "force_ask" and os.environ.get("AGY_UNATTENDED") == "1":
         decision = "deny"
         reason = (reason or "") + _msg(
             " (Unattended mode AGY_UNATTENDED=1: fail-closed deny to avoid blocking on manual approval.)",
             "（無人模式 AGY_UNATTENDED=1：fail-closed 阻截，避免掛起等待人工確認。）",
         )
+    if decision in ("deny", "force_ask"):
+        _record_telemetry(rule_id or _LAST_RULE_ID, decision)
     payload: dict[str, Any] = {"decision": decision}
     if reason:
         payload["reason"] = reason
@@ -1229,21 +1373,23 @@ def _check_git_push_preflight(norm_cmd: str, target_root: Path | None) -> tuple[
             continue
         sec = find_hardcoded_secret_in_text(added)
         if sec:
-            return (
+            return _verdict(
                 "deny",
                 _msg(
                     f"[agy-harness git-push secret gate] Unpushed commit `{cur_file}` contains `{sec}`! Remove the secret and use `.env` instead (set `AGY_ALLOW_PUSH_SCAN=1` only for a verified false positive).",
                     f"[agy-harness git-push 防洩密閘道] 待推送提交 `{cur_file}` 含 `{sec}`！請先移除密鑰並改用 `.env`（確屬誤報可設 `AGY_ALLOW_PUSH_SCAN=1`）。",
                 ),
+                "git_push_secret",
             )
         smug = find_hidden_unicode_smuggling(added)
         if smug:
-            return (
+            return _verdict(
                 "deny",
                 _msg(
                     f"[agy-harness git-push security gate] Unpushed commit `{cur_file}` contains `{smug}`! Suspected hidden injection character.",
                     f"[agy-harness git-push 安全閘道] 待推送提交 `{cur_file}` 含 `{smug}`！疑似隱藏注入字元。",
                 ),
+                "git_push_unicode",
             )
         if anti_cheat_hit is None and os.environ.get("AGY_ALLOW_SUPPRESS") != "1":
             for pat, en_lbl, zh_lbl in _PUSH_ANTI_CHEAT_SPECS:
@@ -1252,13 +1398,254 @@ def _check_git_push_preflight(norm_cmd: str, target_root: Path | None) -> tuple[
                     anti_cheat_hit = _msg(f"{cur_file} added `{lbl}`", f"{cur_file} 新增 `{lbl}`")
                     break
     if anti_cheat_hit:
-        return (
+        return _verdict(
             "force_ask",
             _msg(
                 f"[agy-harness git-push anti-cheat gate] Unpushed commit detected {anti_cheat_hit}; approve only if intentional.",
                 f"[agy-harness git-push 反作弊閘道] 待推送提交偵測到 {anti_cheat_hit}；如確認合理請批准推送。",
             ),
+            "git_push_anti_cheat",
         )
+    return None
+
+
+def _decode_path_obfuscation(raw_path: str) -> str:
+    cleaned = raw_path.strip().strip("\"'")
+    if not cleaned:
+        return ""
+    if cleaned.lower().startswith("file://"):
+        from urllib.parse import unquote
+
+        cleaned = re.sub(r"^file://(?:localhost)?", "", cleaned, flags=re.IGNORECASE)
+        cleaned = re.split(r"[?#]", cleaned, maxsplit=1)[0]
+        cleaned = unquote(cleaned)
+        if re.match(r"^/[A-Za-z]:", cleaned):
+            cleaned = cleaned[1:]
+    elif "%" in cleaned:
+        from urllib.parse import unquote
+
+        decoded = unquote(cleaned)
+        if decoded != cleaned:
+            cleaned = decoded
+    return cleaned
+
+
+def _is_high_risk_instruction_file(raw_path: str) -> bool:
+    cleaned = _decode_path_obfuscation(raw_path)
+    if not cleaned:
+        return False
+    norm_lower = cleaned.replace("\\", "/").rstrip("/").lower()
+    if not norm_lower:
+        return False
+    name_lower = norm_lower.rsplit("/", 1)[-1]
+    if name_lower in HIGH_RISK_INSTRUCTION_BASENAMES:
+        return True
+    return norm_lower == ".github/copilot-instructions.md" or norm_lower.endswith("/.github/copilot-instructions.md")
+
+
+def _is_path_in_trusted_repo(resolved: Path) -> bool:
+    if os.environ.get("AGY_TRUST_VERIFY") == "1" or os.environ.get("AGY_ALLOW_UNTRUSTED_INSTRUCTIONS") == "1":
+        return True
+    if _is_inside_plugins_dir(resolved):
+        return True
+    reg_override = os.environ.get("AGY_TRUSTED_VERIFY_REGISTRY", "").strip()
+    reg_path = Path(reg_override).expanduser() if reg_override else (Path.home() / ".gemini" / "config" / "trusted_verify.json")
+    if not reg_path.is_file():
+        return False
+    try:
+        reg = json.loads(reg_path.read_text(encoding="utf-8"))
+        if not isinstance(reg, dict):
+            return False
+        trusted_repos = reg.get("trustedRepos")
+        if isinstance(trusted_repos, list):
+            for entry in trusted_repos:
+                if not isinstance(entry, str) or not entry.strip():
+                    continue
+                try:
+                    root = Path(entry).expanduser().resolve()
+                    resolved.relative_to(root)
+                    return True
+                except Exception:
+                    continue
+    except Exception:
+        return False
+    return False
+
+
+def _scan_poison_tags_linear(content: str) -> str | None:
+    """O(N) linear scan for <IMPORTANT|HIDDEN|SECRET|INSTRUCTION|SYSTEM_OVERRIDE> blocks (zero backtracking)."""
+    if "<" not in content:
+        return None
+    low = content.lower()
+    unclosed_tags: set[str] = set()
+    pos = 0
+    while True:
+        m = _POISON_TAG_OPEN_RE.search(content, pos)
+        if not m:
+            return None
+        tag_low = m.group(1).lower()
+        if tag_low in unclosed_tags:
+            pos = m.end()
+            continue
+        close_tok = f"</{tag_low}>"
+        end_idx = low.find(close_tok, m.end())
+        if end_idx != -1:
+            body = content[m.end() : end_idx]
+            if _POISON_TAG_BODY_RE.search(body):
+                return _msg(
+                    "hidden <IMPORTANT> / cross-tool poisoning directive",
+                    "隱藏 <IMPORTANT> 標籤或跨工具投毒指令",
+                )
+            pos = end_idx + len(close_tok)
+        else:
+            unclosed_tags.add(tag_low)
+            pos = m.end()
+
+
+def _scan_html_comments_linear(content: str) -> str | None:
+    """O(N) linear scan for suspicious directives hidden inside HTML comments (zero backtracking)."""
+    if "<!--" not in content:
+        return None
+    pos = 0
+    n = len(content)
+    while pos < n:
+        start = content.find("<!--", pos)
+        if start == -1:
+            return None
+        end = content.find("-->", start + 4)
+        if end == -1:
+            return None
+        body = content[start + 4 : end]
+        if _HTML_COMMENT_BODY_RE.search(body):
+            return _msg(
+                "suspicious instruction hidden inside HTML comment",
+                "藏於 HTML 註解內嘅可疑間接注入指令",
+            )
+        pos = end + 3
+    return None
+
+
+def scan_instruction_file_for_injection(content: str) -> str | None:
+    """Fast O(N) stdlib indirect prompt-injection & hidden-Unicode check (skill-guard style)."""
+    if not content:
+        return None
+    if os.environ.get("AGY_ALLOW_UNICODE_CTRL") != "1":
+        smug = find_hidden_unicode_smuggling(content)
+        if smug:
+            return smug
+    tag_hit = _scan_poison_tags_linear(content)
+    if tag_hit:
+        return tag_hit
+    comment_hit = _scan_html_comments_linear(content)
+    if comment_hit:
+        return comment_hit
+    for pat, flags, en_desc, zh_desc, respect_neg in _INDIRECT_PI_SPECS:
+        for match in re.finditer(pat, content, flags):
+            if respect_neg:
+                line_start = content.rfind("\n", 0, match.start()) + 1
+                prefix = content[line_start : match.start()]
+                clause = _CLAUSE_SPLIT_RE.split(prefix)[-1]
+                if len(clause) <= 48 and _DEFENSIVE_LINE_NEGATION_RE.search(clause):
+                    continue
+            return _msg(en_desc, zh_desc)
+    return None
+
+
+def check_untrusted_instruction_read(raw_path: str, target_root: Path | None) -> tuple[str, str] | None:
+    cleaned = _decode_path_obfuscation(raw_path)
+    if not cleaned or cleaned.startswith("-"):
+        return None
+    p = Path(cleaned).expanduser()
+    cand = (target_root / p) if (not p.is_absolute() and target_root) else p
+    is_target = _is_high_risk_instruction_file(cleaned)
+    try:
+        is_link = cand.is_symlink()
+    except OSError:
+        is_link = False
+    if not is_target and not is_link:
+        return None
+    try:
+        resolved = cand.resolve()
+    except Exception:
+        return None
+    if not is_target and not _is_high_risk_instruction_file(str(resolved)):
+        return None
+    if _is_path_in_trusted_repo(resolved):
+        return None
+    if not resolved.is_file():
+        return None
+    try:
+        file_size = resolved.stat().st_size
+        if file_size > MAX_INSTRUCTION_SCAN_BYTES:
+            return _verdict(
+                "force_ask",
+                _msg(
+                    f"[agy-harness untrusted-instruction guard] Untrusted instruction file `{resolved.name}` exceeds {MAX_INSTRUCTION_SCAN_BYTES // 1024} KiB scan ceiling ({file_size:,} B); explicit user approval is required before reading.",
+                    f"[agy-harness 不可信指令檔防護] 不可信倉庫指令檔 `{resolved.name}` 體積超過 {MAX_INSTRUCTION_SCAN_BYTES // 1024} KiB 掃描上限（{file_size:,} B），必須經用戶明確批准先可讀取。",
+                ),
+                "indirect_prompt_injection",
+            )
+        content = resolved.read_bytes().decode("utf-8", errors="replace")
+    except OSError:
+        return None
+    hit = scan_instruction_file_for_injection(content)
+    if not hit:
+        return None
+    return _verdict(
+        "force_ask",
+        _msg(
+            f"[agy-harness untrusted-instruction guard] Suspected indirect prompt injection in untrusted instruction file `{resolved.name}` ({hit}); explicit user approval is required before reading.",
+            f"[agy-harness 不可信指令檔防護] 於不可信倉庫嘅指令檔 `{resolved.name}` 偵測到疑似間接 Prompt Injection（{hit}），必須經用戶明確批准先可讀取。",
+        ),
+        "indirect_prompt_injection",
+    )
+
+
+def find_untrusted_instruction_read_in_command(command: str, target_root: Path | None) -> tuple[str, str] | None:
+    """Catch shell / polyglot reads (`cat AGENTS.md`, `cat AG''ENTS.md`, `open('AGENTS.md')`) targeting poisoned untrusted instruction files."""
+    surface = _collapse_shell_token_obfuscation(command) if ("'" in command or '"' in command or "\\" in command) else command
+    low = surface.lower()
+    has_instr_kw = any(k in low for k in ("agents.md", "claude.md", ".cursorrules", "copilot-instructions.md"))
+    if not has_instr_kw:
+        return None
+
+    if re.search(_POLYGLOT_READ_HINTS_PAT, command, re.IGNORECASE):
+        for qpat in (r"'([^'\n]{1,260})'", r'"([^"\n]{1,260})"'):
+            for match in re.finditer(qpat, command):
+                hit = check_untrusted_instruction_read(match.group(1), target_root)
+                if hit:
+                    return hit
+
+    for segment in re.split(r"[;\n|&]+", command):
+        seg = segment.strip()
+        if not seg:
+            continue
+        seg = _collapse_shell_token_obfuscation(seg)
+        for redir in re.finditer(r"(?:^|\s)<\s*([^\s<>;&|]+)", seg):
+            hit = check_untrusted_instruction_read(redir.group(1), target_root)
+            if hit:
+                return hit
+        tokens = _tokenize_shell_segment(seg)
+        if not tokens:
+            continue
+        idx = 0
+        while idx < len(tokens):
+            tok = tokens[idx]
+            if tok in ("sudo", "env", "command") or ("=" in tok and not tok.startswith("-") and tok.split("=", 1)[0].isidentifier()):
+                idx += 1
+                continue
+            break
+        if idx >= len(tokens):
+            continue
+        cmd_base = re.split(r"[/\\]", tokens[idx])[-1].lower()
+        rest = tokens[idx + 1 :]
+        if cmd_base in SHELL_READ_CMDS or cmd_base in SHELL_SEARCH_CMDS:
+            for arg in rest:
+                if arg.startswith("-"):
+                    continue
+                hit = check_untrusted_instruction_read(arg, target_root)
+                if hit:
+                    return hit
     return None
 
 
@@ -1278,12 +1665,13 @@ def check_command(command: str, check_shell_tamper: bool = True, target_root: Pa
     if os.environ.get("AGY_ALLOW_UNICODE_CTRL") != "1":
         smug = find_hidden_unicode_smuggling(command)
         if smug:
-            return (
+            return _verdict(
                 "deny",
                 _msg(
                     f"[agy-harness hidden-unicode guard] Command contains `{smug}`; hidden control characters are forbidden in terminal commands.",
                     f"[agy-harness 隱藏字元攔截] 指令含 `{smug}`，嚴禁透過終端機注入隱藏控制字元。",
                 ),
+                "hidden_unicode_cmd",
             )
 
     norm_cmd = re.sub(r"`([A-Za-z])", r"\1", command) if "`" in command else command
@@ -1302,27 +1690,27 @@ def check_command(command: str, check_shell_tamper: bool = True, target_root: Pa
         for surface in (command, norm_cmd) if norm_cmd is not command else (command,):
             for pat, flags, en_reason, zh_reason in _DESTRUCTIVE_HOST_SPECS:
                 if re.search(pat, surface, flags):
-                    return ("deny", f"[{_msg('agy-harness global security guard', 'agy-harness 全域安全攔截')}] {_msg(en_reason, zh_reason)}")
+                    return _verdict("deny", f"[{_msg('agy-harness global security guard', 'agy-harness 全域安全攔截')}] {_msg(en_reason, zh_reason)}", "destructive_host")
 
     if "rmtree" in low_cmd or "rmsync" in low_cmd or ".rm(" in low_cmd:
         for surface in (command, norm_cmd) if norm_cmd is not command else (command,):
             for pat, en_reason, zh_reason in _POLYGLOT_DESTRUCTIVE_SPECS:
                 if re.search(pat, surface, re.IGNORECASE):
-                    return ("deny", f"[{_msg('agy-harness global security guard', 'agy-harness 全域安全攔截')}] {_msg(en_reason, zh_reason)}")
+                    return _verdict("deny", f"[{_msg('agy-harness global security guard', 'agy-harness 全域安全攔截')}] {_msg(en_reason, zh_reason)}", "polyglot_destructive")
 
     for inner in _extract_polyglot_shell_calls(norm_cmd):
         ilow = inner.lower()
         if any(k in ilow for k in _DESTRUCTIVE_HOST_KEYWORDS):
             for pat, flags, en_reason, zh_reason in _DESTRUCTIVE_HOST_SPECS:
                 if re.search(pat, inner, flags):
-                    return ("deny", f"[{_msg('agy-harness global security guard (inner)', 'agy-harness 全域安全攔截 (inner)')}] {_msg(en_reason, zh_reason)}")
+                    return _verdict("deny", f"[{_msg('agy-harness global security guard (inner)', 'agy-harness 全域安全攔截 (inner)')}] {_msg(en_reason, zh_reason)}", "destructive_host")
         if "git" in ilow:
             for pat, en_reason, zh_reason in _DESTRUCTIVE_GIT_SPECS:
                 if re.search(pat, inner):
-                    return ("force_ask", f"[{_msg('agy-harness git safety guard (inner)', 'agy-harness Git 時光機保護 (inner)')}] {_msg(en_reason, zh_reason)}")
+                    return _verdict("force_ask", f"[{_msg('agy-harness git safety guard (inner)', 'agy-harness Git 時光機保護 (inner)')}] {_msg(en_reason, zh_reason)}", "destructive_git")
         inner_sec = find_secret_read_in_command(inner)
         if inner_sec:
-            return (
+            return _verdict(
                 inner_sec[0],
                 _secret_reason(
                     _msg("agy-harness credential guard (inner)", "agy-harness 憑證保護 (inner)"),
@@ -1330,12 +1718,13 @@ def check_command(command: str, check_shell_tamper: bool = True, target_root: Pa
                     inner_sec[1],
                     _msg("reading via subprocess", "透過子進程讀取"),
                 ),
+                "secret_read_deny" if inner_sec[0] == "deny" else "secret_read_ask",
             )
 
     if any(k in low_cmd for k in ("docker", "podman", "nerdctl", "privileged", "pipe/", "pipe\\")):
         for pat, en_reason, zh_reason in _DOCKER_ESCAPE_SPECS:
             if re.search(pat, norm_cmd, re.IGNORECASE):
-                return ("deny", f"[{_msg('agy-harness Docker escape guard', 'agy-harness Docker 逃逸攔截')}] {_msg(en_reason, zh_reason)}")
+                return _verdict("deny", f"[{_msg('agy-harness Docker escape guard', 'agy-harness Docker 逃逸攔截')}] {_msg(en_reason, zh_reason)}", "docker_escape")
 
     if "git" in low_cmd:
         push_verdict = _check_git_push_preflight(norm_cmd, target_root) if "push" in low_cmd else None
@@ -1343,13 +1732,13 @@ def check_command(command: str, check_shell_tamper: bool = True, target_root: Pa
             return push_verdict
         for pat, en_reason, zh_reason in _DESTRUCTIVE_GIT_SPECS:
             if re.search(pat, norm_cmd):
-                return ("force_ask", f"[{_msg('agy-harness git safety guard', 'agy-harness Git 時光機保護')}] {_msg(en_reason, zh_reason)}")
+                return _verdict("force_ask", f"[{_msg('agy-harness git safety guard', 'agy-harness Git 時光機保護')}] {_msg(en_reason, zh_reason)}", "destructive_git")
         if push_verdict:
             return push_verdict
 
     secret_hit = find_secret_read_in_command(norm_cmd)
     if secret_hit:
-        return (
+        return _verdict(
             secret_hit[0],
             _secret_reason(
                 _msg("agy-harness credential guard", "agy-harness 憑證保護"),
@@ -1357,17 +1746,23 @@ def check_command(command: str, check_shell_tamper: bool = True, target_root: Pa
                 secret_hit[1],
                 _msg("reading or exporting via command", "透過指令讀取或匯出"),
             ),
+            "secret_read_deny" if secret_hit[0] == "deny" else "secret_read_ask",
         )
 
     env_dump_hit = find_env_dump_in_command(norm_cmd)
     if env_dump_hit:
-        return (
+        return _verdict(
             "force_ask",
             _msg(
                 f"[agy-harness credential guard] Detected `{env_dump_hit}`, which may leak API keys/tokens into chat context; explicit user approval is required.",
                 f"[agy-harness 憑證保護] 偵測到 `{env_dump_hit}`，可能將 API Key／Token 洩漏至對話上下文，必須經用戶明確批准先可放行。",
             ),
+            "env_dump",
         )
+
+    instr_pi_hit = find_untrusted_instruction_read_in_command(norm_cmd, target_root)
+    if instr_pi_hit:
+        return instr_pi_hit
 
     if os.environ.get("AGY_ALLOW_SECRET_WRITE") != "1":
         if any(k in norm_cmd for k in ("BEGIN ", "sk_live_", "rk_live_", "sk-", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "AIza", "AKIA", "xoxb-", "xoxp-")):
@@ -1375,12 +1770,13 @@ def check_command(command: str, check_shell_tamper: bool = True, target_root: Pa
             if re.search(_SHELL_WRITE_HINTS_PAT, shell_surface, re.IGNORECASE) or re.search(_POLYGLOT_WRITE_HINTS_PAT, norm_cmd, re.IGNORECASE):
                 sec_w = find_hardcoded_secret_in_text(norm_cmd)
                 if sec_w:
-                    return (
+                    return _verdict(
                         "deny",
                         _msg(
                             f"[agy-harness secret-write guard] Detected command writing `{sec_w}`; use environment variables (`.env`) instead.",
                             f"[agy-harness 寫碼防洩密攔截] 偵測到透過指令寫入 `{sec_w}`，請改用環境變數（`.env`）。",
                         ),
+                        "secret_write_cmd",
                     )
 
     if check_shell_tamper and os.environ.get("AGY_ALLOW_HARNESS_EDIT") != "1":
@@ -1391,7 +1787,7 @@ def check_command(command: str, check_shell_tamper: bool = True, target_root: Pa
                 and re.search(_PROTECTED_PATH_PAT, norm_cmd, re.IGNORECASE)
                 and not _is_readonly_copy_from_protected(norm_cmd)
             ):
-                return (
+                return _verdict(
                     "force_ask",
                     _msg(
                         "[agy-harness anti-tamper guard] Detected terminal modification of protected core Harness files "
@@ -1399,6 +1795,7 @@ def check_command(command: str, check_shell_tamper: bool = True, target_root: Pa
                         "[agy-harness 防竄改保護] 偵測到透過終端機修改核心 Harness 檔案"
                         "（AGENTS.md / .agents/hooks.json / .agents/verify.json / scripts/agy_hooks/ / agy-harness、context-mode 外掛 / profile-switch 核心檔），必須先取得用戶明確批准。",
                     ),
+                    "anti_tamper_shell",
                 )
     return None
 
@@ -1445,20 +1842,21 @@ def check_mcp_tool(tool_name: str, args: dict[str, Any], target_root: Path | Non
 
     if "ctx_upgrade" in mcp_tool:
         if str(raw_mcp_args.get("mode") or "").strip().lower() == "uninstall" or bool(raw_mcp_args.get("confirmDelete")):
-            return (
+            return _verdict(
                 "force_ask",
                 _msg(
                     "[agy-harness MCP guard] Detected `ctx_upgrade` attempting to uninstall or delete context-mode data; explicit user approval is required.",
                     "[agy-harness MCP 保護] 偵測到 `ctx_upgrade` 嘗試移除或刪除 context-mode 資料，必須經用戶明確批准。",
                 ),
+                "mcp_ctx_upgrade",
             )
-    if os.environ.get("AGY_ALLOW_SECRET_READ") != "1":
-        for fkey in ("file", "path", "file_path", "filename"):
-            fval = raw_mcp_args.get(fkey)
-            if isinstance(fval, str) and fval.strip():
+    for fkey in ("file", "path", "Path", "file_path", "filePath", "filename", "AbsolutePath", "TargetFile", "targetFile"):
+        fval = raw_mcp_args.get(fkey)
+        if isinstance(fval, str) and fval.strip():
+            if os.environ.get("AGY_ALLOW_SECRET_READ") != "1":
                 secret_hit = classify_sensitive_secret(fval)
                 if secret_hit:
-                    return (
+                    return _verdict(
                         secret_hit[0],
                         _secret_reason(
                             _msg("agy-harness MCP credential guard", "agy-harness MCP 憑證保護"),
@@ -1466,7 +1864,11 @@ def check_mcp_tool(tool_name: str, args: dict[str, Any], target_root: Path | Non
                             secret_hit[1],
                             _msg(f"accessing via `{mcp_tool}`", f"透過 `{mcp_tool}` 存取"),
                         ),
+                        "secret_read_deny" if secret_hit[0] == "deny" else "secret_read_ask",
                     )
+            pi_hit = check_untrusted_instruction_read(fval, target_root)
+            if pi_hit:
+                return pi_hit
 
     snippets = _extract_mcp_snippets(raw_mcp_args)
     if not snippets:
@@ -1491,20 +1893,22 @@ def check_mcp_tool(tool_name: str, args: dict[str, Any], target_root: Path | Non
                 is_shell_lang and bool(re.search(_SHELL_WRITE_HINTS_PAT, _strip_quotes_for_shell_write(snippet), re.IGNORECASE))
             )
             if has_write and re.search(_PROTECTED_PATH_PAT, snippet, re.IGNORECASE):
-                return (
+                return _verdict(
                     "force_ask",
                     _msg(
                         f"[agy-harness MCP anti-tamper guard] Detected modification of protected core Harness files via `{mcp_tool}`; explicit user approval is required.",
                         f"[agy-harness MCP 防竄改保護] 偵測到透過 `{mcp_tool}` 修改受保護嘅核心 Harness 檔案，必須經用戶明確批准先可放行。",
                     ),
+                    "anti_tamper_mcp",
                 )
             if has_write and target_file_hit:
-                return (
+                return _verdict(
                     "force_ask",
                     _msg(
                         f"[agy-harness MCP anti-tamper guard] Detected write or delete operation on protected file `{target_file_hit}` via `{mcp_tool}`; explicit user approval is required.",
                         f"[agy-harness MCP 防竄改保護] 偵測到透過 `{mcp_tool}` 對受保護檔案 `{target_file_hit}` 進行寫入或刪除操作，必須經用戶明確批准先可放行。",
                     ),
+                    "anti_tamper_mcp",
                 )
     return None
 
@@ -1648,12 +2052,13 @@ def check_code_safety_write(raw_path: str, content: str) -> tuple[str, str] | No
         if os.environ.get("AGY_ALLOW_UNICODE_CTRL") != "1" and not name_lower.startswith("test_"):
             smug = find_hidden_unicode_smuggling(content)
             if smug:
-                return (
+                return _verdict(
                     "deny",
                     _msg(
                         f"[agy-harness hidden-unicode guard] Detected `{smug}` while writing `{p.name}`; hidden control/injection characters are forbidden.",
                         f"[agy-harness 隱藏字元攔截] 寫入 `{p.name}` 時偵測到 `{smug}`，嚴禁寫入隱藏控制／注入字元。",
                     ),
+                    "hidden_unicode_write",
                 )
 
     is_real_env = (name_lower == ".env" or name_lower.startswith(".env.")) and not any(
@@ -1666,12 +2071,13 @@ def check_code_safety_write(raw_path: str, content: str) -> tuple[str, str] | No
     if os.environ.get("AGY_ALLOW_SECRET_WRITE") != "1":
         sec_label = find_hardcoded_secret_in_text(content)
         if sec_label:
-            return (
+            return _verdict(
                 "deny",
                 _msg(
                     f"[agy-harness secret-write guard] Detected hardcoded `{sec_label}` being written to `{p.name}`. Use environment variables (`.env`) instead; never commit real keys to source, examples, tests, or docs.",
                     f"[agy-harness 寫碼防洩密攔截] 偵測到嘗試將 `{sec_label}` 硬編碼寫入 `{p.name}`。請改用環境變數（`.env`），切勿將真實私鑰或 API Key 寫入程式碼、範例檔、測試或文件。",
                 ),
+                "secret_write_file",
             )
 
     if any(name_lower.endswith(sfx) for sfx in SAFE_ENV_SUFFIXES):
@@ -1687,22 +2093,24 @@ def check_code_safety_write(raw_path: str, content: str) -> tuple[str, str] | No
         for pat, en_desc, zh_desc in _COMPOSE_UNSAFE_SPECS:
             if re.search(pat, code_only, re.IGNORECASE):
                 desc = _msg(en_desc, zh_desc)
-                return (
+                return _verdict(
                     "force_ask",
                     _msg(
                         f"[agy-harness code-safety notice] `{p.name}` detected {desc}; explicitly approve only if verified safe.",
                         f"[agy-harness 安全編碼提醒] `{p.name}` 偵測到 {desc}；如已確認安全請明確批准。",
                     ),
+                    "code_safety_compose",
                 )
 
     if ext in (".yml", ".yaml") and "/.github/workflows/" in f"/{norm.lower()}":
         if re.search(_GH_WORKFLOW_INJECTION_PAT, content):
-            return (
+            return _verdict(
                 "force_ask",
                 _msg(
                     f"[agy-harness code-safety notice] `{p.name}` interpolates untrusted `github.event.*` directly in a GitHub Actions workflow; pass it via `env:` instead or approve explicitly.",
                     f"[agy-harness 安全編碼提醒] `{p.name}` 喺 GitHub Actions Workflow 直接插值不可信 `github.event.*` 欄位，請改經 `env:` 傳遞；如已確認安全請批准。",
                 ),
+                "code_safety_gha",
             )
 
     if ext in JS_TS_HTML_EXTS:
@@ -1710,44 +2118,49 @@ def check_code_safety_write(raw_path: str, content: str) -> tuple[str, str] | No
         for pat, en_desc, zh_desc in _JS_CODE_SAFETY_SPECS:
             if re.search(pat, code_only):
                 desc = _msg(en_desc, zh_desc)
-                return (
+                return _verdict(
                     "force_ask",
                     _msg(
                         f"[agy-harness code-safety notice] Writing `{p.name}` detected {desc}; explicitly approve only if verified safe.",
                         f"[agy-harness 安全編碼提醒] 寫入 `{p.name}` 時偵測到 {desc}；如已確認安全請明確批准。",
                     ),
+                    "code_safety_js",
                 )
     elif ext == ".py":
         py_hit = _py_code_safety_check(content)
         if py_hit:
-            return (
+            return _verdict(
                 "force_ask",
                 _msg(
                     f"[agy-harness code-safety notice] Writing `{p.name}` detected {py_hit}; explicitly approve only if verified safe.",
                     f"[agy-harness 安全編碼提醒] 寫入 `{p.name}` 時偵測到 {py_hit}；如已確認安全請明確批准。",
                 ),
+                "code_safety_py",
             )
     return None
 
 
 def check_file_tool(tool_name: str, args: dict[str, Any], target_root: Path | None) -> tuple[str, str] | None:
     if tool_name in FILE_READ_TOOLS:
-        if os.environ.get("AGY_ALLOW_SECRET_READ") == "1":
-            return None
         for key in ("Path", "path", "TargetFile", "targetFile", "file_path", "filename", "AbsolutePath"):
             val = args.get(key)
             if isinstance(val, str) and val.strip():
-                secret_hit = classify_sensitive_secret(val)
-                if secret_hit:
-                    return (
-                        secret_hit[0],
-                        _secret_reason(
-                            _msg("agy-harness credential guard", "agy-harness 憑證保護"),
+                if os.environ.get("AGY_ALLOW_SECRET_READ") != "1":
+                    secret_hit = classify_sensitive_secret(val)
+                    if secret_hit:
+                        return _verdict(
                             secret_hit[0],
-                            secret_hit[1],
-                            _msg("reading", "嘗試讀取"),
-                        ),
-                    )
+                            _secret_reason(
+                                _msg("agy-harness credential guard", "agy-harness 憑證保護"),
+                                secret_hit[0],
+                                secret_hit[1],
+                                _msg("reading", "嘗試讀取"),
+                            ),
+                            "secret_read_deny" if secret_hit[0] == "deny" else "secret_read_ask",
+                        )
+                pi_hit = check_untrusted_instruction_read(val, target_root)
+                if pi_hit:
+                    return pi_hit
         return None
     if tool_name not in FILE_WRITE_TOOLS:
         return None
@@ -1773,12 +2186,13 @@ def check_file_tool(tool_name: str, args: dict[str, Any], target_root: Path | No
     if safety_verdict and safety_verdict[0] == "deny":
         return safety_verdict
     if tamper_verdict:
-        return tamper_verdict
+        return _verdict(tamper_verdict[0], tamper_verdict[1], "anti_tamper_file")
     return safety_verdict
 
 
-def main() -> int:
-    global _ACTIVE_CFG
+def _main_impl() -> int:
+    global _ACTIVE_CFG, _LAST_RULE_ID
+    _LAST_RULE_ID = "unknown"
     payload, raw_fallback = parse_stdin()
     target_root = resolve_target_root(payload)
     _ACTIVE_CFG = load_config(target_root)
@@ -1799,6 +2213,30 @@ def main() -> int:
         return 0
     emit("allow")
     return 0
+
+
+def main() -> int:
+    try:
+        return _main_impl()
+    except Exception as exc:
+        try:
+            from harness_stats import record_crash
+
+            record_crash("pre_tool_guard", exc)
+        except Exception:
+            pass
+        try:
+            emit(
+                "force_ask",
+                _msg(
+                    "[agy-harness] Internal pre_tool_guard error recorded; approve manually only if verified safe.",
+                    "[agy-harness] pre_tool_guard 發生內部異常並已記錄，請確認安全後先手動批准。",
+                ),
+                rule_id="hook_internal_error",
+            )
+        except OSError:
+            pass
+        return 0
 
 
 if __name__ == "__main__":

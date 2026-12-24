@@ -10,7 +10,7 @@ Pure Python 3.9+ stdlib for all hooks and scanners. Cross-platform (**macOS, Lin
 
 | Plugin | Version | What It Does | Dependencies |
 | :--- | :--- | :--- | :--- |
-| **`agy-harness`** | `3.6.1` | Lifecycle hooks (`SessionStart`, `PreInvocation`, `PreToolUse`, `PostToolUse`, `Stop`), secret/Docker/anti-tamper gates, multi-worktree anti-drift & anti-reward-hacking checks, Trust-Gate typecheckers, FTS5 KB, `harness_doctor.py`, plus `critical-architect` & `spatial-ui-gate` skills | Python 3.9+ stdlib only |
+| **`agy-harness`** | `3.7.0` | Lifecycle hooks (`SessionStart`, `PreInvocation`, `PreToolUse`, `PostToolUse`, `Stop`), secret/Docker/anti-tamper & untrusted-repo indirect prompt-injection gates, local-only subtractive telemetry (`harness_stats.py`), self-healing `harness_doctor.py --fix` + crash alerts, multi-worktree anti-drift & anti-reward-hacking checks, Trust-Gate typecheckers, FTS5 KB, plus `critical-architect` & `spatial-ui-gate` skills | Python 3.9+ stdlib only |
 | **`skill-guard`** | `3.0.0` | 5-layer pre-install security gate for third-party GitHub skills, archives, and live MCP servers (Python AST + JS/TS taint analysis, nonce-fenced semantic judge dossiers, MCP tool-pinning against rug-pulls, opt-in OSV.dev/VirusTotal, SHA-256 staging) | Python 3.9+ stdlib only |
 | **`context-mode`** | `2.4.1` | Antigravity plugin wrapper around [`mksglu/context-mode`](https://github.com/mksglu/context-mode) with secret-scrubbing MCP launcher (`launcher.mjs`) and native `PreToolUse` output throttling (`git log` / `docker logs` / `tree` / `rg` / `find` / >64 KB reads) | Python 3.9+ & Node.js 18+ |
 
@@ -67,7 +67,7 @@ $ git log
 ./install.sh --upgrade
 
 # Upgrade to a specific release tag
-./install.sh --upgrade --version v3.6.1
+./install.sh --upgrade --version v3.7.0
 
 # Roll back immediately to the previous backup
 ./install.sh --rollback
@@ -138,13 +138,13 @@ Repositories may include a `.agy-harness.json` to **add** project-specific `extr
 
 ```bash
 # Build deterministic .zip bundles, SHA256SUMS, and marketplace.json under dist/
-python3 scripts/package_release.py --version 3.6.1 --repo-url https://github.com/<owner>/agy-harness-kit
+python3 scripts/package_release.py --version 3.7.0 --repo-url https://github.com/<owner>/agy-harness-kit
 
 # Validate each plugin & release zip strictly with Antigravity CLI
 agy plugin validate plugins/agy-harness --strict
 agy plugin validate plugins/skill-guard --strict
 agy plugin validate plugins/context-mode --strict
-agy plugin validate dist/agy-harness-3.6.1.zip --strict
+agy plugin validate dist/agy-harness-3.7.0.zip --strict
 ```
 
 ---
@@ -154,6 +154,12 @@ agy plugin validate dist/agy-harness-3.6.1.zip --strict
 ```bash
 # Unified doctor (syntax, all test suites, redline evals, Unhobbling score, FTS5 KB, parity, MCP)
 python3 ~/.gemini/config/plugins/agy-harness/scripts/harness_doctor.py --workspace .
+
+# Self-heal FTS5 KB, missing context-mode node_modules (npm ci), and script permissions
+python3 ~/.gemini/config/plugins/agy-harness/scripts/harness_doctor.py --fix --workspace .
+
+# Summarize local-only subtractive telemetry (hit counts & zero-hit pruning candidates; never logs code/paths/secrets)
+python3 ~/.gemini/config/plugins/agy-harness/scripts/harness_stats.py --days 30
 
 # Run suites directly from source
 python3 plugins/agy-harness/tests/test_harness.py

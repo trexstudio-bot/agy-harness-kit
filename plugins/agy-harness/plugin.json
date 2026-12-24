@@ -1,7 +1,7 @@
 {
   "name": "agy-harness",
   "displayName": "AGY Agent Harness",
-  "version": "3.6.1",
+  "version": "3.7.0",
   "description": "Zero-dependency production safety, anti-drift verification, and context-rot guardrails for Antigravity (macOS, Linux & Windows): deterministic PreToolUse security & secret-leak gates (incl. file://, percent-encoding & uv/python/node runner guards), worktree-isolated Stop verification, calibrated 1M-window context metering, FTS5 knowledge base, critical-architect & spatial-ui-gate skills, and external user config.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [

@@ -1597,7 +1597,19 @@ def run_post_tool_mode(payload: dict[str, Any], repo_root: Path | None) -> int:
     return 0
 
 
-def main() -> int:
+def _record_stop_telemetry(rule_ids: list[str], verdict: str = "continue") -> None:
+    if not rule_ids:
+        return
+    try:
+        from harness_stats import record_hit
+
+        for rid in dict.fromkeys(rule_ids):
+            record_hit("stop_verify", rid, verdict)
+    except Exception:
+        pass
+
+
+def _main_impl() -> int:
     argv = sys.argv[1:]
     post_tool = "--post-tool" in argv
     strict_exit = "--strict-exit" in argv
@@ -1651,17 +1663,24 @@ def main() -> int:
     cfg = load_config(repo_root)
     is_zh = cfg.is_zh
     failures: list[str] = []
-    failures.extend(check_json_files(repo_root))
-    failures.extend(check_hook_scripts(repo_root))
+    failed_rules: list[str] = []
+
+    def _collect(rule_id: str, items: list[str]) -> None:
+        if items:
+            failures.extend(items)
+            failed_rules.append(rule_id)
+
+    _collect("stop_json_syntax", check_json_files(repo_root))
+    _collect("stop_hook_syntax", check_hook_scripts(repo_root))
     if not cfg.is_disabled("agents_md_budget"):
-        failures.extend(check_agents_md_budget_if_present(repo_root, max_lines=cfg.max_agents_md_lines))
+        _collect("stop_agents_md_budget", check_agents_md_budget_if_present(repo_root, max_lines=cfg.max_agents_md_lines))
     if not cfg.is_disabled("docker_sandbox_check"):
-        failures.extend(check_frontmatter_and_sandbox_if_present(repo_root))
-    failures.extend(check_changed_python_files(repo_root, changed_files))
-    failures.extend(check_changed_js_syntax(repo_root, changed_files))
-    failures.extend(check_changed_json_files(repo_root, changed_files))
-    failures.extend(check_anti_reward_hacking_diff(repo_root, untracked_files, base_sha=base_sha, diff_base=diff_base))
-    failures.extend(run_project_suite_if_present(repo_root, changed_files, cfg=cfg))
+        _collect("stop_sandbox_policy", check_frontmatter_and_sandbox_if_present(repo_root))
+    _collect("stop_py_syntax_ast", check_changed_python_files(repo_root, changed_files))
+    _collect("stop_js_syntax", check_changed_js_syntax(repo_root, changed_files))
+    _collect("stop_json_syntax", check_changed_json_files(repo_root, changed_files))
+    _collect("stop_anti_cheat", check_anti_reward_hacking_diff(repo_root, untracked_files, base_sha=base_sha, diff_base=diff_base))
+    _collect("stop_project_suite", run_project_suite_if_present(repo_root, changed_files, cfg=cfg))
 
     changed_src_cnt = _count_changed_source_files(changed_files)
     blind_thr = cfg.blind_review_threshold
@@ -1678,6 +1697,7 @@ def main() -> int:
         )
 
     if failures:
+        _record_stop_telemetry(failed_rules, "continue")
         header = (
             "[agy-harness] 收工前確定性驗證未通過，請修正以下問題後再結束：\n"
             if is_zh
@@ -1698,6 +1718,25 @@ def main() -> int:
     clear_dirty(payload, repo_root)
     _update_session_base_sha(payload, repo_root)
     return 0
+
+
+def main() -> int:
+    post_tool = "--post-tool" in sys.argv[1:]
+    try:
+        return _main_impl()
+    except Exception as exc:
+        try:
+            from harness_stats import record_crash
+
+            record_crash("stop_verify", exc)
+        except Exception:
+            pass
+        try:
+            sys.stdout.write("{}\n" if post_tool else json.dumps({"decision": "allow"}) + "\n")
+            sys.stdout.flush()
+        except OSError:
+            pass
+        return 0
 
 
 if __name__ == "__main__":

@@ -355,25 +355,58 @@ def _record_session_base_sha_if_missing(payload: dict[str, Any], repo_root: Path
             pass
 
 
+def _consume_previous_crash_alert(is_zh: bool) -> str | None:
+    """Fast-path check for previous-session hook crashes (single stat on clean sessions)."""
+    override = os.environ.get("AGY_HARNESS_CRASH_FILE", "").strip()
+    cpath = Path(override).expanduser() if override else (Path.home() / ".gemini" / "config" / "agy-harness-crashes.json")
+    if not cpath.is_file():
+        return None
+    try:
+        from harness_stats import consume_crash_summary
+
+        info = consume_crash_summary(path=cpath)
+    except Exception:
+        return None
+    if not info:
+        return None
+    total = int(info.get("total") or 0)
+    hooks = info.get("hooks") or {}
+    hooks_str = ", ".join(f"{k}:{v}" for k, v in sorted(hooks.items())) if isinstance(hooks, dict) and hooks else "unknown"
+    last_err = str(info.get("last_error") or "Exception")
+    if is_zh:
+        return f"[agy-harness 崩潰預警] 上次會話錄得 {total} 次 Hook 未處理異常（{hooks_str}；最近={last_err}），建議執行 harness_doctor.py 檢查。"
+    return f"[agy-harness Crash Alert] {total} unhandled hook crash(es) recorded in previous session ({hooks_str}; last={last_err}). Run harness_doctor.py to inspect."
+
+
 def run_session_start(payload: dict[str, Any], cli_cwd: str | None = None) -> int:
     repo_root = resolve_target_root(payload, cli_cwd=cli_cwd)
-    if repo_root is None:
-        emit({})
-        return 0
-    _record_session_base_sha_if_missing(payload, repo_root)
     cfg = load_config(repo_root)
     is_zh = cfg.is_zh
+    crash_alert = _consume_previous_crash_alert(is_zh)
+
+    if repo_root is None:
+        if crash_alert:
+            _emit_system_nudge(crash_alert)
+        else:
+            emit({})
+        return 0
+    _record_session_base_sha_if_missing(payload, repo_root)
 
     l2_candidates = ("docs/PROJECT_WIKI.md", "progress.md", "task_plan.md", "features.json")
     present_l2 = [rel for rel in l2_candidates if (repo_root / rel).is_file()]
     git_line = _git_summary(repo_root)
 
     if not present_l2 and not git_line:
-        emit({})
+        if crash_alert:
+            _emit_system_nudge(crash_alert)
+        else:
+            emit({})
         return 0
 
     header = f"[agy-harness L2 自動注水] 工作區：{repo_root.name}" if is_zh else f"[agy-harness L2 Hydration] Workspace: {repo_root.name}"
     summary_lines: list[str] = [header]
+    if crash_alert:
+        summary_lines.append(f"- {crash_alert}")
     if git_line:
         summary_lines.append(f"- {git_line}")
     if present_l2:
@@ -693,7 +726,7 @@ def run_pre_invocation(payload: dict[str, Any]) -> int:
     return 0
 
 
-def main() -> int:
+def _main_impl() -> int:
     argv = sys.argv[1:]
     session_start = "--session-start" in argv
     pre_invocation = "--pre-invocation" in argv
@@ -710,6 +743,23 @@ def main() -> int:
     if session_start:
         return run_session_start(payload, cli_cwd=cli_cwd)
     return run_pre_invocation(payload)
+
+
+def main() -> int:
+    try:
+        return _main_impl()
+    except Exception as exc:
+        try:
+            from harness_stats import record_crash
+
+            record_crash("session_context", exc)
+        except Exception:
+            pass
+        try:
+            emit({})
+        except OSError:
+            pass
+        return 0
 
 
 if __name__ == "__main__":

@@ -3,6 +3,18 @@
 All notable changes to **AGY Harness Kit** are documented in this file.
 This project adheres to [Semantic Versioning](https://semver.org/).
 
+## [3.7.0] - 2026-12-25
+
+### Added (Zero Idle Tokens)
+- **Untrusted-Repo Indirect Prompt-Injection Guard (`pre_tool_guard.py`)**:
+  - Scans high-risk instruction files (`AGENTS.md`, `CLAUDE.md`, `.cursorrules`, `.github/copilot-instructions.md`) read via file tools or `context-mode` MCP inside untrusted repositories (outside `trusted_verify.json` `trustedRepos` and `~/.gemini/config/plugins/`) for hidden Unicode Tag smuggling, BiDi overrides, and `skill-guard`-aligned indirect prompt-injection markers, returning a localized `force_ask` verdict while maintaining zero false positives on legitimate docs.
+- **Local-Only Subtractive Telemetry (`scripts/harness_stats.py`)**:
+  - `pre_tool_guard.py` and `stop_verify.py` append a strict 4-key JSONL hit (`ts`, `hook`, `rule_id`, `verdict` only — never file paths, commands, code, or secrets) to `~/.gemini/config/agy-harness-stats.jsonl` with automatic size-based rotation (`.1` backup).
+  - Added `scripts/harness_stats.py --days 30 [--json]` to summarize hit counts, highlight noisy `force_ask` rules, and surface zero-hit known rules for subtractive pruning.
+- **Self-Healing Doctor (`harness_doctor.py --fix`) & Silent-Crash Visibility**:
+  - `harness_doctor.py --fix` rebuilds the FTS5 KB index (removing stale `.sqlite`/`.db` files), runs `npm ci` for installed `context-mode` when `node_modules` is missing, and repairs missing executable permissions on managed plugin scripts.
+  - Wrapped `pre_tool_guard.py`, `stop_verify.py`, and `session_context.py` entrypoints to record unhandled exceptions in a sanitized local crash counter (`~/.gemini/config/agy-harness-crashes.json`, exception class name only) so the next `SessionStart` surfaces a concise one-line alert and clears the counter.
+
 ## [3.6.1] - 2026-12-25
 
 ### Fixed & Hardened

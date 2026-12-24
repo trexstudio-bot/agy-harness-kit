@@ -32,6 +32,15 @@ for _stream in (sys.stdin, sys.stdout, sys.stderr):
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[1]
 PLUGINS_DIR = Path.home() / ".gemini" / "config" / "plugins"
+
+
+def resolve_plugins_dir(explicit: str | None = None) -> Path:
+    if explicit and explicit.strip():
+        return Path(explicit).expanduser().resolve()
+    env_dir = os.environ.get("AGY_PLUGINS_DIR", "").strip()
+    if env_dir:
+        return Path(env_dir).expanduser().resolve()
+    return (Path.home() / ".gemini" / "config" / "plugins").resolve()
 PARITY_PLUGINS = (
     "agy-harness",
     "context-mode",
@@ -104,7 +113,8 @@ def discover_parity_plugins(workspace: Path) -> list[str]:
     return found or list(PARITY_PLUGINS)
 
 
-def check_parity(workspace: Path) -> tuple[bool, str]:
+def check_parity(workspace: Path, plugins_dir: Path | None = None) -> tuple[bool, str]:
+    target_plugins_dir = plugins_dir if plugins_dir is not None else resolve_plugins_dir()
     gp = _find_plugin_source_dir(workspace)
     if gp is None:
         return True, "skip (workspace has no plugins/ or global-plugin/)"
@@ -112,7 +122,7 @@ def check_parity(workspace: Path) -> tuple[bool, str]:
     checked = 0
     for name in discover_parity_plugins(workspace):
         src = gp / name
-        dst = PLUGINS_DIR / name
+        dst = target_plugins_dir / name
         if not src.is_dir():
             continue
         checked += 1
@@ -127,11 +137,12 @@ def check_parity(workspace: Path) -> tuple[bool, str]:
     return True, f"{checked}/{checked} plugins byte-identical"
 
 
-def check_syntax() -> tuple[bool, str]:
+def check_syntax(plugins_dir: Path | None = None) -> tuple[bool, str]:
+    target_plugins_dir = plugins_dir if plugins_dir is not None else resolve_plugins_dir()
     errors: list[str] = []
     checked_roots = [PLUGIN_ROOT]
     for sibling in ("context-mode", "skill-guard", "profile-switch"):
-        for base in (PLUGIN_ROOT.parent, PLUGINS_DIR):
+        for base in (PLUGIN_ROOT.parent, target_plugins_dir):
             cand = base / sibling
             if cand.is_dir() and cand.resolve() not in {r.resolve() for r in checked_roots}:
                 checked_roots.append(cand)
@@ -165,7 +176,8 @@ def check_syntax() -> tuple[bool, str]:
     return True, f"manifests & scripts/*.py valid ({names})"
 
 
-def check_regression() -> tuple[bool, str]:
+def check_regression(plugins_dir: Path | None = None) -> tuple[bool, str]:
+    target_plugins_dir = plugins_dir if plugins_dir is not None else resolve_plugins_dir()
     test_script = PLUGIN_ROOT / "tests" / "test_harness.py"
     if not test_script.is_file():
         return False, f"missing {test_script}"
@@ -187,7 +199,7 @@ def check_regression() -> tuple[bool, str]:
         ("skill-guard", "tests/test_skill_guard.py"),
     ):
         sib_test = None
-        for base in (PLUGIN_ROOT.parent, PLUGINS_DIR):
+        for base in (PLUGIN_ROOT.parent, target_plugins_dir):
             cand = base / sibling / test_rel
             if cand.is_file():
                 sib_test = cand
@@ -295,14 +307,15 @@ def _is_plugin_enabled(pdir: Path, plugins_map: dict[str, Any] | None) -> bool:
 
 
 def check_mcp_runtime(
-    plugins_dir: Path = PLUGINS_DIR,
+    plugins_dir: Path | None = None,
     config_path: Path | None = None,
 ) -> tuple[bool, str]:
     """Verify enabled MCP plugins have valid mcp_config.json, runnable binaries & existing entrypoints."""
-    if not plugins_dir.is_dir():
-        return True, f"skip (no plugins dir: {plugins_dir})"
+    target_plugins_dir = plugins_dir if plugins_dir is not None else resolve_plugins_dir()
+    if not target_plugins_dir.is_dir():
+        return True, f"skip (no plugins dir: {target_plugins_dir})"
 
-    cfg_file = config_path if config_path is not None else (plugins_dir.parent / "config.json")
+    cfg_file = config_path if config_path is not None else (target_plugins_dir.parent / "config.json")
     plugins_map: dict[str, Any] | None = None
     mode = "all-enabled"
     try:
@@ -317,14 +330,14 @@ def check_mcp_runtime(
 
     if mode == "all-enabled":
         candidate_dirs = [
-            p for p in sorted(plugins_dir.iterdir(), key=lambda x: x.name.lower())
+            p for p in sorted(target_plugins_dir.iterdir(), key=lambda x: x.name.lower())
             if p.is_dir() and _is_plugin_enabled(p, plugins_map)
         ]
     else:
         candidate_dirs = [
-            plugins_dir / core
+            target_plugins_dir / core
             for core in CORE_MCP_PLUGINS
-            if (plugins_dir / core).is_dir() and _is_plugin_enabled(plugins_dir / core, None)
+            if (target_plugins_dir / core).is_dir() and _is_plugin_enabled(target_plugins_dir / core, None)
         ]
 
     issues: list[str] = []
@@ -431,37 +444,170 @@ def check_version_drift() -> tuple[bool, str]:
     return True, f"v{ver} aligned"
 
 
+MANAGED_FIX_PLUGINS = ("agy-harness", "context-mode", "skill-guard", "profile-switch")
+
+
+def apply_fixes(workspace: Path, plugins_dir: Path) -> list[dict[str, Any]]:
+    """Self-healing actions for `--fix` (strictly scoped to managed plugins under `plugins_dir`):
+    1. Rebuild/verify FTS5 KB index (and clear any stale .sqlite/.db index artifacts).
+    2. Run `npm ci` for installed `context-mode` when `node_modules` is missing.
+    3. Repair missing executable permissions on managed plugin scripts (POSIX).
+    """
+    actions: list[dict[str, Any]] = []
+
+    # 1. Rebuild FTS5 KB index (prefer installed plugins_dir; fall back to PLUGIN_ROOT only if absent)
+    kb_script = PLUGIN_ROOT / "scripts" / "kb_search.py"
+    installed_kb = plugins_dir / "agy-harness" / "knowledge"
+    kb_dir = installed_kb if installed_kb.is_dir() else (PLUGIN_ROOT / "knowledge")
+    if kb_script.is_file() and kb_dir.is_dir():
+        removed_stale = 0
+        for stale_ext in ("*.sqlite", "*.sqlite3", "*.db"):
+            for stale in kb_dir.glob(stale_ext):
+                try:
+                    stale.unlink()
+                    removed_stale += 1
+                except OSError:
+                    pass
+        try:
+            proc = subprocess.run(
+                [sys.executable, str(kb_script), "--kb-dir", str(kb_dir), "stats", "--json"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=20,
+            )
+            if proc.returncode == 0:
+                info = json.loads(proc.stdout)
+                sec_cnt = info.get("sections_count", 0)
+                extra = f", cleared {removed_stale} stale db" if removed_stale else ""
+                actions.append({"name": "kb_fts5_rebuild", "ok": True, "detail": f"{kb_dir.parent.name}/knowledge ({sec_cnt} sections{extra})"})
+            else:
+                actions.append({"name": "kb_fts5_rebuild", "ok": False, "detail": (proc.stderr or proc.stdout).strip()[:120] or f"exit {proc.returncode}"})
+        except (OSError, subprocess.TimeoutExpired, ValueError) as exc:
+            actions.append({"name": "kb_fts5_rebuild", "ok": False, "detail": f"kb rebuild error: {exc}"})
+    else:
+        actions.append({"name": "kb_fts5_rebuild", "ok": False, "detail": "kb_search.py or knowledge/ missing"})
+
+    # 2. Run `npm ci` for context-mode when node_modules is missing
+    ctx_dir = plugins_dir / "context-mode"
+    if ctx_dir.is_dir() and (ctx_dir / "package.json").is_file():
+        if (ctx_dir / "node_modules").is_dir():
+            actions.append({"name": "context_mode_npm_ci", "ok": True, "detail": "already present (node_modules exists)"})
+        elif not (ctx_dir / "package-lock.json").is_file():
+            actions.append({"name": "context_mode_npm_ci", "ok": False, "detail": "package-lock.json missing (required for npm ci)"})
+        else:
+            npm_bin = _which_command("npm")
+            if not npm_bin:
+                actions.append({"name": "context_mode_npm_ci", "ok": False, "detail": "npm not found in PATH"})
+            else:
+                try:
+                    proc = subprocess.run(
+                        [npm_bin, "ci", "--no-audit", "--no-fund", "--loglevel=error"],
+                        cwd=str(ctx_dir),
+                        capture_output=True,
+                        text=True,
+                        encoding="utf-8",
+                        errors="replace",
+                        timeout=120,
+                    )
+                    if proc.returncode == 0:
+                        actions.append({"name": "context_mode_npm_ci", "ok": True, "detail": f"ran `npm ci` in {ctx_dir.name}"})
+                    else:
+                        err = (proc.stderr or proc.stdout).strip().splitlines()[-1:] or [f"exit {proc.returncode}"]
+                        actions.append({"name": "context_mode_npm_ci", "ok": False, "detail": f"npm ci failed: {err[0][:140]}"})
+                except (OSError, subprocess.TimeoutExpired) as exc:
+                    actions.append({"name": "context_mode_npm_ci", "ok": False, "detail": f"npm ci error: {exc}"})
+    else:
+        actions.append({"name": "context_mode_npm_ci", "ok": True, "detail": "skip (context-mode not installed under plugins dir)"})
+
+    # 3. Repair script executable permissions strictly on managed kit plugins inside plugins_dir (POSIX only)
+    if os.name == "nt":
+        actions.append({"name": "script_permissions", "ok": True, "detail": "skip (Windows NTFS)"})
+    else:
+        scan_roots = [
+            plugins_dir / name
+            for name in MANAGED_FIX_PLUGINS
+            if (plugins_dir / name).is_dir() and (plugins_dir / name / "plugin.json").is_file()
+        ]
+
+        fixed_count = 0
+        perm_errors: list[str] = []
+        patterns = (
+            "scripts/*.py",
+            "scripts/*.sh",
+            "scripts/*.mjs",
+            "skills/*/scripts/*.py",
+            "skills/*/scripts/*.sh",
+            "skill-library/*/scripts/*.py",
+            "skill-library/*/scripts/*.sh",
+        )
+        for root in scan_roots:
+            for glob_pat in patterns:
+                for fpath in sorted(root.glob(glob_pat)):
+                    if not fpath.is_file() or fpath.is_symlink():
+                        continue
+                    try:
+                        if not os.access(fpath, os.X_OK):
+                            mode = fpath.stat().st_mode
+                            # Grant execute strictly to roles that already have read access.
+                            new_mode = mode | ((mode & 0o444) >> 2)
+                            os.chmod(fpath, new_mode)
+                            fixed_count += 1
+                    except OSError as exc:
+                        perm_errors.append(f"{fpath.name}: {exc}")
+        if perm_errors:
+            actions.append({"name": "script_permissions", "ok": False, "detail": "; ".join(perm_errors[:4])})
+        elif fixed_count > 0:
+            actions.append({"name": "script_permissions", "ok": True, "detail": f"repaired +x on {fixed_count} script(s)"})
+        else:
+            actions.append({"name": "script_permissions", "ok": True, "detail": "all managed scripts already executable"})
+
+    return actions
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description="AGY Harness v3.5.0 full health doctor.")
+    parser = argparse.ArgumentParser(description="AGY Harness v3.7.0 full health doctor.")
     parser.add_argument("--workspace", default=os.getcwd(), help="Target workspace root.")
+    parser.add_argument("--plugins-dir", default="", help="Override installed plugins directory.")
+    parser.add_argument("--fix", action="store_true", help="Self-heal FTS5 KB, missing context-mode node_modules, and script permissions.")
     parser.add_argument("--with-osv", action="store_true", help="Also run osv-scan dependency CVE check.")
     parser.add_argument("--json", action="store_true", help="Output JSON.")
     args = parser.parse_args()
 
     workspace = Path(args.workspace).resolve()
+    plugins_dir = resolve_plugins_dir(args.plugins_dir or None)
+    fixes = apply_fixes(workspace, plugins_dir) if args.fix else []
+
     checks: list[tuple[str, bool, str]] = [
-        ("syntax", *check_syntax()),
-        ("regression", *check_regression()),
+        ("syntax", *check_syntax(plugins_dir)),
+        ("regression", *check_regression(plugins_dir)),
         ("redline_evals", *check_redline_evals()),
         ("unhobbling_audit", *check_unhobbling_audit(workspace)),
         ("knowledge_fts5", *check_kb()),
-        ("deploy_parity", *check_parity(workspace)),
-        ("mcp_runtime", *check_mcp_runtime()),
+        ("deploy_parity", *check_parity(workspace, plugins_dir)),
+        ("mcp_runtime", *check_mcp_runtime(plugins_dir)),
         ("l1_l2_hygiene", *check_hygiene(workspace)),
         ("version_drift", *check_version_drift()),
     ]
     if args.with_osv:
         checks.append(("osv_cve_scan", *check_osv(workspace)))
 
-    all_ok = all(ok for _, ok, _ in checks)
+    all_ok = all(ok for _, ok, _ in checks) and all(bool(f.get("ok")) for f in fixes)
     if args.json:
         payload: dict[str, Any] = {
             "healthy": all_ok,
             "workspace": str(workspace),
             "checks": [{"name": n, "ok": ok, "detail": d} for n, ok, d in checks],
         }
+        if args.fix:
+            payload["fixes"] = fixes
         sys.stdout.write(json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
     else:
+        if fixes:
+            print("=== AGY Harness Doctor Self-Healing (--fix) ===")
+            for f in fixes:
+                print(f"[{'OK' if f['ok'] else 'FAIL'}] {f['name']:20s}: {f['detail']}")
         status = "HEALTHY" if all_ok else "ISSUES_FOUND"
         print(f"=== AGY Harness Doctor: {status} ===")
         for name, ok, detail in checks:
