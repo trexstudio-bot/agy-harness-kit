@@ -1,0 +1,116 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 340" width="1200" height="340" role="img" aria-label="AGY Harness Kit v3.7.0 Banner">
+  <defs>
+    <pattern id="hero-grid-dark" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#1E293B" stroke-width="1" stroke-opacity="0.45"/>
+    </pattern>
+    <radialGradient id="hero-glow-sky-dark" cx="14%" cy="18%" r="48%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="hero-glow-em-dark" cx="82%" cy="85%" r="44%">
+      <stop offset="0%" stop-color="#34D399" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#34D399" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="accent-bar-dark" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="52%" stop-color="#34D399"/>
+      <stop offset="100%" stop-color="#A78BFA"/>
+    </linearGradient>
+    <clipPath id="hero-clip-dark">
+      <rect x="0" y="0" width="1200" height="340" rx="20"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#hero-clip-dark)">
+    <rect width="1200" height="340" fill="#0B1120"/>
+    <rect width="1200" height="340" fill="url(#hero-grid-dark)"/>
+    <rect width="1200" height="340" fill="url(#hero-glow-sky-dark)"/>
+    <rect width="1200" height="340" fill="url(#hero-glow-em-dark)"/>
+    <rect x="0" y="0" width="1200" height="4" fill="url(#accent-bar-dark)"/>
+  </g>
+  <rect x="0.75" y="0.75" width="1198.5" height="338.5" rx="19.5" fill="none" stroke="#28354E" stroke-width="1.5"/>
+
+  <!-- Left: Brand Emblem + Headline + Value Prop + Factual Specs -->
+  <g transform="translate(52, 46)">
+    <!-- Primary Hex Guardrail Mark (matches agy-harness logo.svg) -->
+    <rect x="0" y="0" width="58" height="58" rx="14" fill="#0F172A" stroke="#38BDF8" stroke-width="1.5" stroke-opacity="0.75"/>
+    <polygon points="29,9 46,18.5 46,39.5 29,49 12,39.5 12,18.5" fill="none" stroke="#38BDF8" stroke-width="2.75" stroke-linejoin="round"/>
+    <polyline points="20,24 26,29 20,34" fill="none" stroke="#F8FAFC" stroke-width="2.75" stroke-linecap="round" stroke-linejoin="round"/>
+    <line x1="29.5" y1="34" x2="38.5" y2="34" stroke="#34D399" stroke-width="2.75" stroke-linecap="round"/>
+
+    <!-- Connected Trio Mini Indicators -->
+    <g transform="translate(74, 8)">
+      <text x="0" y="16" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#38BDF8" letter-spacing="0.4">GOOGLE ANTIGRAVITY PLUGIN SUITE</text>
+      <text x="0" y="42" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="13" fill="#94A3B8">agy-harness v3.7.0  ·  skill-guard v3.0.0  ·  context-mode v2.4.1</text>
+    </g>
+
+    <!-- Main Display Wordmark -->
+    <text x="0" y="118" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="44" font-weight="800" fill="#F8FAFC" letter-spacing="-1.2">AGY Harness Kit</text>
+
+    <!-- Crisp 2-Line Value Proposition -->
+    <text x="0" y="154" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="400" fill="#CBD5E1">Deterministic safety guardrails, 5-layer skill &amp; MCP security,</text>
+    <text x="0" y="178" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="400" fill="#CBD5E1">and context-rot throttling — built with zero Python pip deps.</text>
+
+    <!-- Crisp Metric Strip (factual verified values only) -->
+    <g transform="translate(0, 206)">
+      <rect x="0" y="0" width="142" height="44" rx="9" fill="#152238" stroke="#2B3D5B" stroke-width="1"/>
+      <text x="14" y="18" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="14" font-weight="700" fill="#38BDF8">~34 ms</text>
+      <text x="14" y="35" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" fill="#94A3B8">PreToolUse p50</text>
+
+      <rect x="154" y="0" width="146" height="44" rx="9" fill="#152238" stroke="#2B3D5B" stroke-width="1"/>
+      <text x="168" y="18" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="14" font-weight="700" fill="#34D399">7 lines</text>
+      <text x="168" y="35" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" fill="#94A3B8">~522 tok / turn</text>
+
+      <rect x="312" y="0" width="144" height="44" rx="9" fill="#152238" stroke="#2B3D5B" stroke-width="1"/>
+      <text x="326" y="18" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="14" font-weight="700" fill="#A78BFA">94.2% cut</text>
+      <text x="326" y="35" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" fill="#94A3B8">FTS5 recall size</text>
+
+      <rect x="468" y="0" width="146" height="44" rx="9" fill="#152238" stroke="#2B3D5B" stroke-width="1"/>
+      <text x="482" y="18" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="14" font-weight="700" fill="#F8FAFC">100 / 100</text>
+      <text x="482" y="35" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" fill="#94A3B8">Unhobbling score</text>
+    </g>
+  </g>
+
+  <!-- Right: Live Deterministic Gate Preview Console -->
+  <g transform="translate(706, 40)">
+    <rect x="0" y="0" width="444" height="260" rx="14" fill="#090E1A" stroke="#2A3954" stroke-width="1.5"/>
+    <!-- Console Header Bar -->
+    <path d="M 14 0 H 430 Q 444 0 444 14 V 36 H 0 V 14 Q 0 0 14 0 Z" fill="#131C30"/>
+    <circle cx="20" cy="18" r="5" fill="#FB7185" fill-opacity="0.85"/>
+    <circle cx="36" cy="18" r="5" fill="#FBBF24" fill-opacity="0.85"/>
+    <circle cx="52" cy="18" r="5" fill="#34D399" fill-opacity="0.85"/>
+    <text x="72" y="22" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" fill="#94A3B8">deterministic-hooks.log</text>
+
+    <!-- Row 1: Tier-1 DENY -->
+    <g transform="translate(18, 52)">
+      <text x="0" y="14" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" fill="#94A3B8">$ read_file &lt;private-key-path&gt;</text>
+      <rect x="0" y="22" width="60" height="20" rx="5" fill="#3A1020" stroke="#BE123C" stroke-width="1"/>
+      <text x="30" y="36" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11" font-weight="700" fill="#FB7185">DENY</text>
+      <text x="70" y="36" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11.5" fill="#F8FAFC">Tier-1 secret &amp; escape guard (hard block)</text>
+    </g>
+
+    <line x1="18" y1="103" x2="426" y2="103" stroke="#1E293B" stroke-width="1"/>
+
+    <!-- Row 2: Tier-2 Untrusted Repo PI -->
+    <g transform="translate(18, 114)">
+      <text x="0" y="14" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" fill="#94A3B8">$ read_file untrusted-repo/AGENTS.md</text>
+      <rect x="0" y="22" width="84" height="20" rx="5" fill="#332208" stroke="#B45309" stroke-width="1"/>
+      <text x="42" y="36" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11" font-weight="700" fill="#FBBF24">FORCE_ASK</text>
+      <text x="94" y="36" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11.5" fill="#F8FAFC">Indirect prompt-injection detected</text>
+    </g>
+
+    <line x1="18" y1="165" x2="426" y2="165" stroke="#1E293B" stroke-width="1"/>
+
+    <!-- Row 3: Context-Mode Auto-Rewrite -->
+    <g transform="translate(18, 176)">
+      <text x="0" y="14" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12" fill="#94A3B8">$ git log   →   git log -n 20 --oneline</text>
+      <rect x="0" y="22" width="76" height="20" rx="5" fill="#1F173B" stroke="#6D28D9" stroke-width="1"/>
+      <text x="38" y="36" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11" font-weight="700" fill="#A78BFA">REWRITE</text>
+      <text x="86" y="36" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11.5" fill="#F8FAFC">context-mode bounded (0 retry turns)</text>
+    </g>
+
+    <!-- Bottom Status Footer inside Console -->
+    <rect x="18" y="224" width="408" height="24" rx="6" fill="#072E26" stroke="#047857" stroke-width="1"/>
+    <text x="222" y="240" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="11" font-weight="600" fill="#34D399">STOP GATE OK · AST + Anti-Cheat · 91/91 evals</text>
+  </g>
+</svg>

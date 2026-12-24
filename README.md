@@ -1,50 +1,159 @@
-# AGY Harness Kit
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/hero-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="./docs/assets/hero-light.svg">
+    <img alt="AGY Harness Kit — Deterministic safety guardrails, 5-layer skill/MCP security, and context-rot throttling for Antigravity" src="./docs/assets/hero-dark.svg" width="100%">
+  </picture>
 
-**Deterministic safety guardrails, third-party skill/MCP security scanning, and context-rot protection for Google Antigravity.**
+  <p>
+    <a href="https://github.com/trexstudio-bot/agy-harness-kit/releases/tag/v3.7.0"><img src="https://img.shields.io/badge/release-v3.7.0-0284C7?style=flat-square" alt="Release v3.7.0"></a>
+    <a href="https://github.com/trexstudio-bot/agy-harness-kit/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/trexstudio-bot/agy-harness-kit/ci.yml?branch=main&label=CI&style=flat-square" alt="CI Status"></a>
+    <img src="https://img.shields.io/badge/python-3.9%2B%20stdlib%20only-059669?style=flat-square" alt="Python 3.9+ stdlib only">
+    <img src="https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows-475569?style=flat-square" alt="Cross-platform">
+    <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-7C3AED?style=flat-square" alt="MIT License"></a>
+  </p>
 
-Pure Python 3.9+ stdlib for all hooks and scanners. Cross-platform (**macOS, Linux, Windows**). Lean always-on footprint (**7 lines / ~1.8 KB / ~522 tokens per turn**).
+  <p>
+    <a href="#how-the-workflow-works"><strong>Workflow</strong></a> &nbsp;·&nbsp;
+    <a href="#the-three-plugins"><strong>3 Plugins</strong></a> &nbsp;·&nbsp;
+    <a href="#real-interceptions-in-action"><strong>Live Examples</strong></a> &nbsp;·&nbsp;
+    <a href="#30-second-quick-start"><strong>Quick Start</strong></a> &nbsp;·&nbsp;
+    <a href="#on-demand-skills--utilities-0-idle-tokens"><strong>Skills &amp; Ops</strong></a> &nbsp;·&nbsp;
+    <a href="#upgrade-safe-configuration"><strong>Configuration</strong></a>
+  </p>
+</div>
 
 ---
 
-## Included Plugins
+## Why AGY Harness Kit?
 
-| Plugin | Version | What It Does | Dependencies |
-| :--- | :--- | :--- | :--- |
-| **`agy-harness`** | `3.7.0` | Lifecycle hooks (`SessionStart`, `PreInvocation`, `PreToolUse`, `PostToolUse`, `Stop`), secret/Docker/anti-tamper & untrusted-repo indirect prompt-injection gates, local-only subtractive telemetry (`harness_stats.py`), self-healing `harness_doctor.py --fix` + crash alerts, multi-worktree anti-drift & anti-reward-hacking checks, Trust-Gate typecheckers, FTS5 KB, plus `critical-architect` & `spatial-ui-gate` skills | Python 3.9+ stdlib only |
-| **`skill-guard`** | `3.0.0` | 5-layer pre-install security gate for third-party GitHub skills, archives, and live MCP servers (Python AST + JS/TS taint analysis, nonce-fenced semantic judge dossiers, MCP tool-pinning against rug-pulls, opt-in OSV.dev/VirusTotal, SHA-256 staging) | Python 3.9+ stdlib only |
-| **`context-mode`** | `2.4.1` | Antigravity plugin wrapper around [`mksglu/context-mode`](https://github.com/mksglu/context-mode) with secret-scrubbing MCP launcher (`launcher.mjs`) and native `PreToolUse` output throttling (`git log` / `docker logs` / `tree` / `rg` / `find` / >64 KB reads) | Python 3.9+ & Node.js 18+ |
+Prompt rules alone are easy for an agent to forget under long context or untrusted instructions. **AGY Harness Kit** moves safety, output hygiene, and code verification out of bloated prompts into **fast, deterministic lifecycle hooks** (~34 ms median latency, zero Python third-party dependencies, 7 lines always-on).
+
+| Common Agent Failure Mode | What AGY Harness Kit Does Deterministically | Plugin |
+| :--- | :--- | :--- |
+| Destructive shell ops, Docker escapes, or reading `~/.ssh` / `.env` / live keys | **`PreToolUse` hard `DENY` / `FORCE_ASK`** before the tool ever executes | `agy-harness` |
+| Indirect prompt injection hidden in a cloned repo's `AGENTS.md` or `.cursorrules` | Scans untrusted repo instruction files in O(N) time for Unicode Tag/BiDi smuggling & override markers → **`FORCE_ASK`** | `agy-harness` |
+| Unbounded `git log`, `rg`, `find`, or >64 KB file dumps causing context rot | **Auto-rewrites** safe bounds (`git log -n 20 --oneline`) and routes heavy output through an env-scrubbed FTS5 sandbox | `context-mode` |
+| Agent silently deleting test files, adding `@ts-ignore`, or leaving syntax/type drift | **`Stop` gate** runs Python AST / JS / JSON checks, catches reward-hacking diffs, and triggers Trust-Gate typecheckers | `agy-harness` |
+| Malicious third-party GitHub skills, archives, or MCP tool rug-pulls | **5-layer pre-install scanner** (Python AST + JS/TS taint, rules, MCP SHA-256 pinning, semantic judge, fail-closed staging) | `skill-guard` |
 
 ---
 
-## How It Works
+## How the Workflow Works
+
+Every turn flows through a **5-stage deterministic pipeline** (top), while third-party supply-chain scans and specialized skills stay completely out of idle context until needed (bottom):
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/workflow-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="./docs/assets/workflow-light.svg">
+    <img alt="AGY Harness Kit End-to-End 5-Stage Lifecycle Workflow and On-Demand Sidecars" src="./docs/assets/workflow-dark.svg" width="100%">
+  </picture>
+</p>
+
+### Step-by-Step Lifecycle Breakdown
+
+| Stage | Hook / Entrypoint | What Happens | Typical Cost |
+| :---: | :--- | :--- | :---: |
+| **1** | **`SessionStart`**<br><code>session_context.py</code> | Hydrates lean L2 workspace state (`git`, `features.json`, `task_plan.md`, `progress.md`), pins a worktree-scoped `base_sha`, and surfaces a one-line alert if any hook crashed in the previous session. | `~32 ms` |
+| **2** | **`PreInvocation`**<br><code>session_context.py</code> | Fast-exits `{}` on mid-turn tool loops (`invocationNum > 0`). On `invocationNum == 0`, meters real transcript tokens (`160K` warn / `240K` critical on 1M-window models) and resets cleanly on `/compact`. | `~26 ms` |
+| **3** | **`PreToolUse`**<br><code>pre_tool_guard.py</code><br><code>context_mode_hook.py</code> | Evaluates Tier-1 `DENY` (destructive host/Docker/private keys/BiDi/hardcoded secrets), Tier-2 `FORCE_ASK` (`.env`, `git push` SAST, untrusted-repo indirect PI, anti-tamper), and auto-bounds noisy commands (`git log`, `docker logs`, `tree`). Logs strict 4-key hit counts locally. | `~34 ms` |
+| **4** | **`Tool / MCP Run`**<br><code>launcher.mjs</code> | Runs `context-mode` inside a scrubbed subprocess (`*KEY*`, `*SECRET*`, `*TOKEN*`, `AWS_*`, `OCI_*`, `GITHUB_TOKEN` stripped) so bulky logs/docs are indexed in SQLite FTS5 instead of flooding L1 context. | `94% cut` |
+| **5** | **`PostToolUse → Stop`**<br><code>stop_verify.py</code> | Marks only the active worktree dirty, validates modified harness JSON/Python immediately, then on `Stop` runs AST duplicate/syntax checks, anti-reward-hacking diff audits (deleted tests, new `@ts-ignore` / `pytest.mark.skip`), and Trust-Gate typechecks (`tsc`, `pyright`, `cargo check`, `go vet`). | `~32 ms` |
+
+<details>
+<summary><strong>Text / Mermaid view of the lifecycle (accessible fallback)</strong></summary>
 
 ```mermaid
 flowchart LR
-  U["User Turn"] --> SS["SessionStart\nL2 hydration + worktree base_sha"]
-  SS --> PI["PreInvocation (num=0)\nReal-token Context Rot meter"]
-  PI --> PTU["PreToolUse\nTier-1 deny / Tier-2 force_ask\n+ context-mode throttling"]
-  PTU --> TOOL["Tool / MCP Execution\n(launcher.mjs env scrubbed)"]
-  TOOL --> POST["PostToolUse\nWorktree dirty marker + syntax gate"]
-  POST --> STOP["Stop Hook\nAST / JS / JSON / Anti-Cheat diff\n+ Trust-Gate Typecheck & Verify"]
+  U["User Turn"] --> S1["1. SessionStart\nL2 hydration + worktree base_sha\n+ crash alert"]
+  S1 --> S2["2. PreInvocation (num=0)\nReal-token Context Rot meter\n(silent mid-turn)"]
+  S2 --> S3["3. PreToolUse\nTier-1 DENY / Tier-2 FORCE_ASK\n+ untrusted-repo PI + output bounds"]
+  S3 --> S4["4. Tool / MCP Run\nlauncher.mjs env scrubbed\n+ FTS5 sandbox"]
+  S4 --> S5["5. PostToolUse → Stop\nAST / JS / JSON + Anti-Cheat diff\n+ Trust-Gate Typecheck"]
 ```
 
-### Real Interceptions in Action
+</details>
+
+---
+
+## The Three Plugins
+
+<table>
+  <thead>
+    <tr>
+      <th width="33%" align="center">
+        <img src="./plugins/agy-harness/assets/logo.svg" width="48" height="48" alt="AGY Agent Harness"><br>
+        <strong><code>agy-harness</code></strong> <code>v3.7.0</code>
+      </th>
+      <th width="33%" align="center">
+        <img src="./plugins/skill-guard/assets/logo.svg" width="48" height="48" alt="Skill Guard"><br>
+        <strong><code>skill-guard</code></strong> <code>v3.0.0</code>
+      </th>
+      <th width="33%" align="center">
+        <img src="./plugins/context-mode/assets/logo.svg" width="48" height="48" alt="Context Mode"><br>
+        <strong><code>context-mode</code></strong> <code>v2.4.1</code>
+      </th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td valign="top">
+        <strong>Core Lifecycle &amp; Verification</strong><br><br>
+        • 5 deterministic lifecycle hooks<br>
+        • Secret, Docker, anti-tamper &amp; untrusted-repo PI gates<br>
+        • Worktree-isolated anti-drift &amp; anti-cheat <code>Stop</code> checks<br>
+        • Local-only 4-key telemetry (<code>harness_stats.py</code>) &amp; self-healing <code>harness_doctor.py --fix</code><br>
+        • FTS5 KB + 6 zero-idle-token skills<br><br>
+        <em>Deps: Python 3.9+ stdlib only</em><br>
+        <a href="./plugins/agy-harness/README.md">Read plugin docs →</a>
+      </td>
+      <td valign="top">
+        <strong>5-Layer Pre-Install Security Gate</strong><br><br>
+        • Python AST &amp; JS/TS dataflow taint analysis<br>
+        • Multi-view de-obfuscation, prompt-injection &amp; LOLBin rules<br>
+        • Live MCP SHA-256 tool-pinning against rug-pulls<br>
+        • Nonce-fenced semantic judge dossiers<br>
+        • Opt-in OSV.dev / VirusTotal + fail-closed <code>--stage</code><br><br>
+        <em>Deps: Python 3.9+ stdlib only</em><br>
+        <a href="./plugins/skill-guard/README.md">Read plugin docs →</a>
+      </td>
+      <td valign="top">
+        <strong>L1.5 Context-Rot Protection</strong><br><br>
+        • Antigravity wrapper around <a href="https://github.com/mksglu/context-mode"><code>mksglu/context-mode</code></a><br>
+        • Env-scrubbing MCP launcher (<code>launcher.mjs</code>)<br>
+        • Native <code>PreToolUse</code> auto-bounds for <code>git log</code>, <code>docker logs</code>, <code>tree</code><br>
+        • Blocks unbounded <code>find</code>, <code>rg</code>, &gt;64 KB reads (with <code>CTX_HOOK_BYPASS=1</code> escape)<br><br>
+        <em>Deps: Python 3.9+ &amp; Node.js 18+</em><br>
+        <a href="./plugins/context-mode/README.md">Read plugin docs →</a>
+      </td>
+    </tr>
+  </tbody>
+</table>
+
+---
+
+## Real Interceptions in Action
 
 ```text
-# 1. PreToolUse blocks destructive host ops & secret leaks deterministically
+# 1. Tier-1 Hard Deny (non-configurable, blocks before execution)
 $ rm -rf ~/
--> {"decision": "deny", "reason": "..."}
+-> {"decision": "deny", "reason": "[agy-harness] Blocked destructive host command..."}
 
 $ read_file ~/.ssh/id_ed25519
--> {"decision": "deny", "reason": "..."}
+-> {"decision": "deny", "reason": "[agy-harness] Blocked private key read..."}
 
-# 2. Stop hook catches silent reward hacking (e.g., deleted test file or newly added @ts-ignore)
-$ git diff HEAD -> added `// @ts-ignore`
--> {"decision": "continue", "reason": "[agy-harness] Deterministic Stop verification failed..."}
+# 2. Tier-2 Untrusted-Repo Indirect Prompt-Injection Guard (v3.7.0)
+$ read_file /tmp/cloned-repo/AGENTS.md   # contains hidden Unicode tags or override payload
+-> {"decision": "force_ask", "reason": "[agy-harness] Untrusted repo instruction file flagged..."}
 
-# 3. Context Mode auto-bounds verbose commands without wasting a retry turn
+# 3. Context-Mode Auto-Bounding (zero wasted retry turns)
 $ git log
 -> {"overwrite": {"CommandLine": "git log -n 20 --oneline"}}
+
+# 4. Stop Gate Anti-Reward-Hacking (catches deleted tests or newly added @ts-ignore)
+$ git diff HEAD -> added `// @ts-ignore`
+-> {"decision": "continue", "reason": "[agy-harness] Deterministic Stop verification failed..."}
 ```
 
 ---
@@ -57,53 +166,76 @@ $ git log
 # Install all 3 plugins (English default)
 ./install.sh
 
-# Install specific plugins only
-./install.sh --plugins agy-harness,skill-guard
-
-# Install with optional Cantonese (zh-HK) rules & hook messages
-./install.sh --lang zh-HK
-
 # Safe upgrade (auto-backups previous install, preserves ~/.gemini/config/agy-harness.json)
 ./install.sh --upgrade
-
-# Upgrade to a specific release tag
-./install.sh --upgrade --version v3.7.0
-
-# Roll back immediately to the previous backup
-./install.sh --rollback
-
-# Cleanly remove all installed kit plugins (keeps your config unless --purge-config is passed)
-./install.sh --uninstall
 ```
 
 ### Windows (PowerShell 5.1+ / PowerShell 7+)
 
 ```powershell
-# Install all 3 plugins
+# Install all 3 plugins (auto-detects real Python 3 & adapts hooks.json if python3 is a Store stub)
 powershell -ExecutionPolicy Bypass -File .\install.ps1
 
 # Safe upgrade with automatic backup
 powershell -ExecutionPolicy Bypass -File .\install.ps1 -Upgrade
+```
 
-# Install with Cantonese (zh-HK) language pack
+<details>
+<summary><strong>More installer options (selective plugins, Cantonese pack, pinned tag, rollback, uninstall)</strong></summary>
+
+```bash
+# Install selected plugins only
+./install.sh --plugins agy-harness,skill-guard
+
+# Install with optional Cantonese (zh-HK) rules & hook messages
+./install.sh --lang zh-HK
+
+# Upgrade to a pinned release tag
+./install.sh --upgrade --version v3.7.0
+
+# Roll back to latest pre-upgrade backup / uninstall cleanly (preserves user config by default)
+./install.sh --rollback
+./install.sh --uninstall
+```
+
+```powershell
+# Windows equivalents
 powershell -ExecutionPolicy Bypass -File .\install.ps1 -Lang zh-HK
-
-# Roll back or uninstall cleanly
 powershell -ExecutionPolicy Bypass -File .\install.ps1 -Rollback
 powershell -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall
 ```
 
-> **After installing or upgrading**, restart Antigravity (or toggle the plugin in **Settings → Plugins**) so updated hooks and MCP servers reload.
+</details>
+
+> [!TIP]
+> After installing or upgrading, restart Antigravity (or toggle the plugin under **Settings → Plugins**) so updated hooks and MCP servers reload.
 
 ---
 
-## External User & Project Configuration (Upgrade-Safe)
+## On-Demand Skills & Utilities (0 Idle Tokens)
 
-Never edit installed plugin scripts directly — your customizations belong in external JSON files that survive every upgrade untouched.
+Nothing below consumes system-prompt tokens during normal turns — each skill or CLI loads only when invoked:
 
-### 1. Global User Config (`~/.gemini/config/agy-harness.json`)
+| Component | Type | Purpose |
+| :--- | :---: | :--- |
+| **`critical-architect`** | Skill | Proactive blind-spot & Unknown-Unknowns auditor + execution contract synthesizer (`??`, `think`, `crit`, `roast`, `audit`; escape with `just do it` / `skip`). |
+| **`spatial-ui-gate`** | Skill | Hardened headless Playwright Desktop (`1440×900`), Mobile (`390×844`) & 3D WebGL geometry + screenshot verification gate (`scripts/spatial_audit.py`). |
+| **`workflow-review-fix`** | Skill | Fresh-context blind adversarial review & parallel worktree fix blueprint (`with_budget()`, `out_of_scope_files`, anti-cheat audit). |
+| **`workflow-feature-fleet`** | Skill | Parallel worktree blueprints (`feature-fleet`, `multi-angle-audit`, `spec-tournament`) for multi-module delivery. |
+| **`vibe-ship-gate`** / **`l2-dreaming-consolidate`** | Skill | 4-gate shipping checklist for product builders & weekly L2 memory consolidation (`docs/PROJECT_WIKI.md`). |
+| **`harness_doctor.py --fix`** | CLI | Unified 9-check health watchdog; `--fix` self-heals FTS5 KB, runs `npm ci` for missing `context-mode` `node_modules`, and repairs script `+x` permissions. |
+| **`harness_stats.py --days 30`** | CLI | Local-only subtractive telemetry summarizer (strict 4-key `{ts, hook, rule_id, verdict}` JSONL — never logs paths, commands, code, or secrets). |
+| **`kb_search.py`** / **`harness_audit.py`** | CLI | Millisecond SQLite FTS5 cross-project knowledge lookup & Unhobbling prompt-debt scorer (`100/100`). |
 
-Protected against silent agent tampering by `pre_tool_guard.py`.
+---
+
+## Upgrade-Safe Configuration
+
+Never edit installed files under `~/.gemini/config/plugins/` — place customizations in external JSON files that survive every upgrade untouched.
+
+### Global User Config (`~/.gemini/config/agy-harness.json`)
+
+Anti-tamper protected by `pre_tool_guard.py`:
 
 ```json
 {
@@ -112,10 +244,7 @@ Protected against silent agent tampering by `pre_tool_guard.py`.
   "context_crit_tokens": 240000,
   "blind_review_threshold": 4,
   "max_agents_md_lines": 150,
-  "extra_secret_filenames": [
-    "corp-secrets.yaml",
-    "deny:prod-wireguard.conf"
-  ],
+  "extra_secret_filenames": ["corp-secrets.yaml", "deny:prod-wireguard.conf"],
   "extra_secret_patterns": [
     { "pattern": "ACME_LIVE_[A-Za-z0-9]{20,}", "label": "ACME Live Key" }
   ],
@@ -124,54 +253,53 @@ Protected against silent agent tampering by `pre_tool_guard.py`.
 ```
 
 - **`language`**: `"en"` (default) or `"zh-HK"` (Cantonese).
-- **`extra_secret_filenames`**: Glob/basename matches (`force_ask` by default; prefix `deny:` for hard block).
-- **`extra_secret_patterns`**: Additional regexes blocked on `write_file`/`edit_file`.
-- **`disable_checks`**: Optional allowlisted toggles (`"blind_review"`, `"context_guard"`, `"agents_md_budget"`, `"host_typecheck"`, `"docker_sandbox_check"`). Tier-1 hard security checks can **never** be disabled.
+- **`extra_secret_filenames` / `extra_secret_patterns`**: Additive custom secret guards (prefix `deny:` for Tier-1 hard block; regex patterns are ReDoS AST-validated).
+- **`disable_checks`**: Allowlisted soft toggles only (`"blind_review"`, `"context_guard"`, `"agents_md_budget"`, `"host_typecheck"`, `"docker_sandbox_check"`). Tier-1 security checks can **never** be disabled.
 
-### 2. Project Config (`.agy-harness.json`, Strictly Monotonic)
+> [!IMPORTANT]
+> **Project `.agy-harness.json` is strictly monotonic:** cloned repositories can *add* extra secret rules or tune `blind_review_threshold`, but can **never** disable global security checks, inject ReDoS regexes, or execute host commands.
 
-Repositories may include a `.agy-harness.json` to **add** project-specific `extra_secret_filenames`, `extra_secret_patterns`, or tune `blind_review_threshold`. For security, cloned repositories can **never** weaken global checks or execute host commands via `.agy-harness.json`.
+> [!WARNING]
+> **Standalone `context-mode` notice:** installing `context-mode` without `agy-harness` runs `launcher.mjs` with an `os.homedir()` fallback (when `CTX_ROOT_DIR` is unset) without `agy-harness` `PreToolUse` secret guards. Install both plugins together (the default) or pin `CTX_ROOT_DIR` to a single workspace.
 
 ---
 
-## Packaging Releases & Antigravity Marketplace Catalog
+## Verification, Diagnostics & Release Packaging
 
 ```bash
-# Build deterministic .zip bundles, SHA256SUMS, and marketplace.json under dist/
-python3 scripts/package_release.py --version 3.7.0 --repo-url https://github.com/<owner>/agy-harness-kit
+# Run unified health doctor (or add --fix to self-heal FTS5 KB, npm ci & permissions)
+python3 ~/.gemini/config/plugins/agy-harness/scripts/harness_doctor.py --workspace .
 
-# Validate each plugin & release zip strictly with Antigravity CLI
+# Summarize local-only rule hit counts & pruning candidates
+python3 ~/.gemini/config/plugins/agy-harness/scripts/harness_stats.py --days 30
+```
+
+<details>
+<summary><strong>Run test suites from source &amp; build deterministic release zips</strong></summary>
+
+```bash
+# Core regression suites & benchmarks
+python3 plugins/agy-harness/tests/test_harness.py
+python3 plugins/agy-harness/tests/redline_evals.py --bench
+python3 plugins/context-mode/tests/test_context_mode_hook.py
+python3 plugins/skill-guard/tests/test_skill_guard.py
+python3 plugins/agy-harness/scripts/harness_audit.py --workspace .
+
+# Build deterministic .zip bundles, SHA256SUMS, and marketplace.json under dist/
+python3 scripts/package_release.py --version 3.7.0 --repo-url https://github.com/trexstudio-bot/agy-harness-kit
+
+# Validate each plugin & release archive strictly with Antigravity CLI
 agy plugin validate plugins/agy-harness --strict
 agy plugin validate plugins/skill-guard --strict
 agy plugin validate plugins/context-mode --strict
 agy plugin validate dist/agy-harness-3.7.0.zip --strict
 ```
 
----
-
-## Verification & Health Check
-
-```bash
-# Unified doctor (syntax, all test suites, redline evals, Unhobbling score, FTS5 KB, parity, MCP)
-python3 ~/.gemini/config/plugins/agy-harness/scripts/harness_doctor.py --workspace .
-
-# Self-heal FTS5 KB, missing context-mode node_modules (npm ci), and script permissions
-python3 ~/.gemini/config/plugins/agy-harness/scripts/harness_doctor.py --fix --workspace .
-
-# Summarize local-only subtractive telemetry (hit counts & zero-hit pruning candidates; never logs code/paths/secrets)
-python3 ~/.gemini/config/plugins/agy-harness/scripts/harness_stats.py --days 30
-
-# Run suites directly from source
-python3 plugins/agy-harness/tests/test_harness.py
-python3 plugins/agy-harness/tests/redline_evals.py --bench
-python3 plugins/context-mode/tests/test_context_mode_hook.py
-python3 plugins/skill-guard/tests/test_skill_guard.py
-```
+</details>
 
 ---
 
 ## Security & License
 
-- See [SECURITY.md](./SECURITY.md) for the threat model and vulnerability disclosure process.
-- Licensed under the [MIT License](./LICENSE).
-- `plugins/context-mode/` wraps upstream [`mksglu/context-mode`](https://github.com/mksglu/context-mode) (subject to its upstream license).
+- Threat model & private disclosure process: [SECURITY.md](./SECURITY.md) · Contributing guide: [CONTRIBUTING.md](./CONTRIBUTING.md) · Release history: [CHANGELOG.md](./CHANGELOG.md)
+- Licensed under the [MIT License](./LICENSE). `plugins/context-mode/` wraps upstream [`mksglu/context-mode`](https://github.com/mksglu/context-mode) under its upstream license.
