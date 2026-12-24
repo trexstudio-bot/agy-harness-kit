@@ -7,7 +7,7 @@
 #   ./install.sh --plugins agy-harness,skill-guard    # Install selected plugins
 #   ./install.sh --lang zh-HK                         # Install with Cantonese rule pack
 #   ./install.sh --upgrade                            # Backup existing plugins & upgrade
-#   ./install.sh --upgrade --version v3.5.0           # Upgrade to a pinned git tag
+#   ./install.sh --upgrade --version v3.6.1           # Upgrade to a pinned git tag
 #   ./install.sh --rollback                           # Restore latest pre-upgrade backup
 #   ./install.sh --uninstall [--purge-config]         # Cleanly remove kit plugins
 #   ./install.sh --dry-run                            # Preview actions without writing
@@ -303,6 +303,16 @@ PY
 )"
 fi
 EFFECTIVE_LANG="${EFFECTIVE_LANG:-en}"
+
+HAS_CTX=0
+HAS_HARNESS=0
+for p in "${SELECTED_PLUGINS[@]}"; do
+  [[ "$p" == "context-mode" ]] && HAS_CTX=1
+  [[ "$p" == "agy-harness" ]] && HAS_HARNESS=1
+done
+if [[ $HAS_CTX -eq 1 && $HAS_HARNESS -eq 0 && ! -f "$PLUGINS_DIR/agy-harness/plugin.json" ]]; then
+  log_warn "Standalone context-mode notice: installing 'context-mode' without 'agy-harness' runs launcher.mjs with an os.homedir() root fallback without agy-harness PreToolUse secret guards. Install 'agy-harness' together or set CTX_ROOT_DIR to a specific workspace directory."
+fi
 
 if [[ "$MODE" == "upgrade" ]]; then
   backup_existing_plugins

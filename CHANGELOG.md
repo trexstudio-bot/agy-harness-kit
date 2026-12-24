@@ -3,6 +3,21 @@
 All notable changes to **AGY Harness Kit** are documented in this file.
 This project adheres to [Semantic Versioning](https://semver.org/).
 
+## [3.6.1] - 2026-12-25
+
+### Fixed & Hardened
+- **Full English-Default Localization & Write-Tool Path Parity (`pre_tool_guard.py`)**:
+  - Localized all remaining hardcoded Cantonese verdicts across `_secret_reason()`, anti-tamper guards, destructive host/Docker/Git/MCP gates, and code-safety checks so default `language="en"` emits pure English messages while `language="zh-HK"` / `AGY_HARNESS_LANG=zh-HK` preserves full Cantonese verdicts.
+  - Added `"AbsolutePath"` to the `FILE_WRITE_TOOLS` path-key tuple in `check_file_tool()` for full read/write parity.
+- **ReDoS Protection for Project Secret Patterns (`harness_config.py`)**:
+  - Added pure-stdlib regex AST validation (`_is_safe_secret_regex()`) inside `_parse_secret_patterns()` to reject catastrophic-backtracking regexes from untrusted repo `.agy-harness.json` files (nested quantifiers, overlapping/nullable repeated alternations, adjacent overlapping unbounded repeats, backreferences, repeat-nested lookarounds, and excessive repetition bounds).
+- **Standalone `context-mode` Security Notice**:
+  - Documented and warned in `SECURITY.md`, `plugins/context-mode/README.md`, `install.sh`, and `install.ps1` that installing `context-mode` standalone without `agy-harness` launches `launcher.mjs` with an `os.homedir()` fallback without `agy-harness` `PreToolUse` secret guards.
+- **Windows Python 3 Onboarding (`install.ps1`)**:
+  - Automatically rewrites installed `hooks.json` copies (UTF-8 without BOM) to invoke the detected `$Py.Cmd` (e.g., `python` or `py -3`) whenever `python3` is unavailable or resolves to the Windows Store alias, keeping `install.ps1` 100% pure ASCII for PowerShell 5.1.
+- **Version & Documentation Sync**:
+  - Updated `plugins/agy-harness/plugin.json`, `plugins/agy-harness/README.md`, `scripts/package_release.py`, `install.sh`, `marketplace.template.json`, and `README.md` to `3.6.1`, aligning the `README.md` always-on footprint claim (`7 lines / ~1.8 KB / ~522 tokens per turn`) with `harness_audit.py`.
+
 ## [3.6.0] - 2026-12-25
 
 ### Added

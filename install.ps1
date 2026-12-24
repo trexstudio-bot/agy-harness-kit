@@ -77,6 +77,29 @@ function Copy-PluginTree([string]$Src, [string]$Dst) {
     }
 }
 
+function Update-InstalledHooksPython([string]$PluginSrc, [string]$PluginDst, [hashtable]$PySpec, [switch]$IsDryRun) {
+    if ($PySpec.Cmd -eq 'python3') { return }
+    $srcHooks = Join-Path $PluginSrc 'hooks.json'
+    $dstHooks = Join-Path $PluginDst 'hooks.json'
+    $probePath = if ($IsDryRun) { $srcHooks } else { $dstHooks }
+    if (-not (Test-Path $probePath)) { return }
+    $pyInvoke = if ($PySpec.Args -and $PySpec.Args.Count -gt 0) {
+        "$($PySpec.Cmd) $($PySpec.Args -join ' ')"
+    } else {
+        $PySpec.Cmd
+    }
+    $raw = [System.IO.File]::ReadAllText($probePath, [System.Text.Encoding]::UTF8)
+    $updated = [regex]::Replace($raw, '("command"\s*:\s*")python3(\s+)', ('$1' + $pyInvoke + '$2'))
+    if ($updated -eq $raw) { return }
+    if ($IsDryRun) {
+        Write-Info "[dry-run] Would rewrite 'python3' -> '$pyInvoke' in $dstHooks"
+        return
+    }
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText($dstHooks, $updated, $utf8NoBom)
+    Write-Ok "Rewrote hook commands in $dstHooks to invoke '$pyInvoke'"
+}
+
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 if (-not $PluginsDir) {
     $PluginsDir = Join-Path $env:USERPROFILE '.gemini\config\plugins'
@@ -139,7 +162,12 @@ if (-not $Py) {
     throw 'Python 3.9+ not found. Install Python 3 and disable Windows App Execution Aliases for python3.exe.'
 }
 if ($Py.Cmd -ne 'python3') {
-    Write-Warn "Antigravity hooks invoke 'python3'. Found '$($Py.Cmd)'; ensure python3 resolves to real Python 3 (disable Store alias in Windows Settings)."
+    $pyLabel = if ($Py.Args.Count -gt 0) { "$($Py.Cmd) $($Py.Args -join ' ')" } else { $Py.Cmd }
+    Write-Info "Real 'python3' unavailable (or Windows Store stub); installed hooks.json copies will be rewritten to invoke '$pyLabel'."
+}
+
+if (($Plugins -contains 'context-mode') -and (-not ($Plugins -contains 'agy-harness')) -and (-not (Test-Path (Join-Path $PluginsDir 'agy-harness\plugin.json')))) {
+    Write-Warn "Standalone context-mode notice: installing 'context-mode' without 'agy-harness' runs launcher.mjs with an os.homedir() root fallback without agy-harness PreToolUse secret guards. Install 'agy-harness' together or set CTX_ROOT_DIR to a specific workspace directory."
 }
 
 $SourceRoot = $ScriptDir
@@ -207,6 +235,8 @@ try {
             Copy-PluginTree $src $dst
             Write-Ok "Installed $p -> $dst"
         }
+
+        Update-InstalledHooksPython -PluginSrc $src -PluginDst $dst -PySpec $Py -IsDryRun:$DryRun
 
         $zhLocale = Join-Path $dst 'locales\AGENTS.zh-HK.md'
         if ($EffectiveLang -eq 'zh-HK' -and (Test-Path $zhLocale)) {

@@ -6,10 +6,10 @@
   "plugins": [
     {
       "name": "agy-harness",
-      "version": "3.6.0",
+      "version": "3.6.1",
       "description": "Zero-dependency production safety, anti-drift verification, context-rot guardrails, critical-architect & spatial-ui-gate for Antigravity.",
       "source": {
-        "url": "https://github.com/OWNER/agy-harness-kit/releases/download/v3.6.0/agy-harness-3.6.0.zip",
+        "url": "https://github.com/OWNER/agy-harness-kit/releases/download/v3.6.1/agy-harness-3.6.1.zip",
         "sha256": "REPLACE_WITH_DIST_SHA256SUMS_VALUE"
       }
     },
@@ -18,7 +18,7 @@
       "version": "3.0.0",
       "description": "Zero-dependency 5-layer security gate for third-party AI skills, uploaded archives, and live MCP servers.",
       "source": {
-        "url": "https://github.com/OWNER/agy-harness-kit/releases/download/v3.6.0/skill-guard-3.0.0.zip",
+        "url": "https://github.com/OWNER/agy-harness-kit/releases/download/v3.6.1/skill-guard-3.0.0.zip",
         "sha256": "REPLACE_WITH_DIST_SHA256SUMS_VALUE"
       }
     },
@@ -27,7 +27,7 @@
       "version": "2.4.1",
       "description": "Antigravity-native plugin wrapper for mksglu/context-mode with env-scrubbing MCP launcher and PreToolUse output throttling.",
       "source": {
-        "url": "https://github.com/OWNER/agy-harness-kit/releases/download/v3.6.0/context-mode-2.4.1.zip",
+        "url": "https://github.com/OWNER/agy-harness-kit/releases/download/v3.6.1/context-mode-2.4.1.zip",
         "sha256": "REPLACE_WITH_DIST_SHA256SUMS_VALUE"
       }
     }

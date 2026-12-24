@@ -16,6 +16,8 @@ AGY Harness Kit is designed as a **deterministic defense-in-depth layer** for An
   - Project-level `.agy-harness.json` is strictly **monotonic** — a cloned repository can add extra secret filename/regex rules, but can **never** disable checks or run host commands.
 - **MCP Subprocess Env Scrubbing**:
   - `plugins/context-mode/scripts/launcher.mjs` strips `*KEY*`, `*SECRET*`, `*TOKEN*`, `AWS_*`, `OCI_*`, `GITHUB_TOKEN`, and related credential variables before spawning the local `context-mode` MCP server.
+- **Standalone `context-mode` Security Notice**:
+  - Installing `plugins/context-mode` standalone without `agy-harness` runs `scripts/launcher.mjs` with an `os.homedir()` root fallback (when `CTX_ROOT_DIR` is unset and spawned from `~/.gemini/config/plugins/`) without `agy-harness` `PreToolUse` secret/credential guards. Install `agy-harness` alongside `context-mode` or explicitly set `CTX_ROOT_DIR` to a dedicated workspace directory.
 
 ## Supported Versions
 

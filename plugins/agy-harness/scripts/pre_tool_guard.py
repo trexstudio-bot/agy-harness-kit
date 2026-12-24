@@ -34,7 +34,7 @@ for _stream in (sys.stdin, sys.stdout, sys.stderr):
     if hasattr(_stream, "reconfigure"):
         _stream.reconfigure(encoding="utf-8", errors="replace")
 
-from harness_config import HarnessConfig, global_config_path, load_config
+from harness_config import HarnessConfig, load_config
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[1]
 PLUGINS_DIR = Path.home() / ".gemini" / "config" / "plugins"
@@ -101,7 +101,7 @@ _DESTRUCTIVE_HOST_KEYWORDS = (
     "curl", "wget", "iwr", "irm", "invoke-", "powershell", "pwsh", "mkfs", "dd", ":()",
     "ri ", "ri\t", "-delete", "base64", "chmod", "chown",
 )
-_DESTRUCTIVE_HOST_SPECS: tuple[tuple[str, int, str], ...] = (
+_DESTRUCTIVE_HOST_SPECS: tuple[tuple[str, int, str, str], ...] = (
     (
         r"(?:^|[;&|()\s])(?:/(?:usr/)?bin/)?rm\s+"
         r"(?:-[a-zA-Z0-9-]+\s+)*"
@@ -110,6 +110,7 @@ _DESTRUCTIVE_HOST_SPECS: tuple[tuple[str, int, str], ...] = (
         r"(?:\s+--)?"
         r"\s+" + _DESTRUCTIVE_TARGET_PAT,
         re.IGNORECASE,
+        "Blocked destructive recursive host deletion (rm -r/-rf targeting root, home, user home, or core system path).",
         "攔截破壞性主機遞迴刪除指令（rm -r/-rf 指向系統根目錄、家目錄、用戶根目錄或核心系統路徑）。",
     ),
     (
@@ -117,76 +118,162 @@ _DESTRUCTIVE_HOST_SPECS: tuple[tuple[str, int, str], ...] = (
         + _DESTRUCTIVE_TARGET_PAT
         + r"[^\n;&|]*\s-delete(?:\s|$|[;&|])",
         re.IGNORECASE,
+        "Blocked destructive `find <root/home> -delete` command.",
         "攔截破壞性 `find <根目錄/家目錄> -delete` 刪除指令。",
     ),
     (
         r"(?:^|[;&|()\s])(?:/(?:usr/)?bin/)?(?:chmod|chown)\s+(?:-[a-zA-Z0-9-]+\s+)*(?:-[a-zA-Z]*R[a-zA-Z]*|--recursive)\b[^\n;&|]*\s+[\"']?(?:/(?:\*|/?)|/(?:etc|usr|bin|sbin|System|var|root)/?)[\"']?(?=\s|$|[;&|])",
         0,
+        "Blocked recursive permission/ownership tampering on root or core system directory (chmod/chown -R).",
         "攔截對系統根目錄／核心系統目錄執行遞迴權限篡改（chmod/chown -R）。",
     ),
     (
         r"(?:^|[;&|()\s])base64\s+(?:-d|-D|--decode)\b[^\n|]*\|\s*(?:(?:sudo|env)\s+)*(?:/(?:usr/(?:local/)?)?bin/)?(?:sh|bash|zsh|dash|ksh|python3?)\b",
         re.IGNORECASE,
+        "Blocked direct Base64-decoded pipe execution (base64 -d | sh/bash/python) to prevent obfuscated audit bypass.",
         "攔截 Base64 解碼直接管線執行（base64 -d | sh/bash/python），防止混淆指令繞過審計。",
     ),
     (
         r"(?:^|[;&|()\s])(?:Remove-Item|ri|del|erase|rd|rmdir)\b[^\n;&|]*(?:-(?:Recurse|r)\b|/s\b)[^\n;&|]*\s+[\"']?(?:[A-Za-z]:[\\/](?:\*|Windows|Program Files|System32)?\\?(?:\s|$|[;&|\"'])|[A-Za-z]:[\\/]Users(?:[\\/][^\\/\s;&|\"']+)?\\?(?:\s|$|[;&|\"'])|~(?:/|\\|\s|$|[;&|\"'])|\$(?:HOME|env:USERPROFILE)(?:/|\\|\s|$|[;&|\"']))",
         re.IGNORECASE,
+        "Blocked destructive Windows recursive deletion (Remove-Item/rd/del targeting drive root, home, or system directory).",
         "攔截 Windows 破壞性遞迴刪除指令（Remove-Item/rd/del 指向磁碟根目錄、家目錄或系統目錄）。",
     ),
-    (r"(?:^|[;&|()\s])(?:Format-Volume|Clear-Disk)\b", re.IGNORECASE, "攔截 Windows 磁碟格式化／清空指令（Format-Volume / Clear-Disk）。"),
+    (
+        r"(?:^|[;&|()\s])(?:Format-Volume|Clear-Disk)\b",
+        re.IGNORECASE,
+        "Blocked Windows disk format/wipe command (Format-Volume / Clear-Disk).",
+        "攔截 Windows 磁碟格式化／清空指令（Format-Volume / Clear-Disk）。",
+    ),
     (
         r"(?:^|[;&|()\s])(?:curl|wget)\b[^\n|]*\|\s*(?:(?:sudo|env)\s+)*(?:/(?:usr/(?:local/)?)?bin/)?(?:sh|bash|zsh|dash|ksh|python3?)\b",
         re.IGNORECASE,
+        "Blocked remote pipe execution (curl/wget | sh/bash/python); unverified remote scripts must not be executed directly on host.",
         "攔截遠端管線執行指令（curl/wget | sh/bash/python），禁止直接於主機執行未驗證遠端腳本。",
     ),
     (
         r"(?:^|[;&|()\s])(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod|curl(?:\.exe)?)\b[^\n|]*\|\s*(?:iex|Invoke-Expression)\b",
         re.IGNORECASE,
+        "Blocked PowerShell remote pipe execution (iwr/irm | iex); unverified remote scripts must not be executed directly.",
         "攔截 PowerShell 遠端管線執行指令（iwr/irm | iex），禁止直接執行未驗證遠端腳本。",
     ),
-    (r"\b(?:Invoke-Expression|iex)\b[^\n;]*\bDownloadString\s*\(", re.IGNORECASE, "攔截 PowerShell 遠端下載並執行（IEX + DownloadString）。"),
+    (
+        r"\b(?:Invoke-Expression|iex)\b[^\n;]*\bDownloadString\s*\(",
+        re.IGNORECASE,
+        "Blocked PowerShell remote download-and-execute (IEX + DownloadString).",
+        "攔截 PowerShell 遠端下載並執行（IEX + DownloadString）。",
+    ),
     (
         r"(?:^|[;&|()\s])(?:powershell|pwsh)(?:\.exe)?\b[^\n;&|]*\s-(?:ec|enc|encodedcommand)\s+[A-Za-z0-9+/=]{12,}",
         re.IGNORECASE,
+        "Blocked obfuscated PowerShell command (-ec / -EncodedCommand) to prevent prompt-injection audit evasion.",
         "攔截編碼混淆 PowerShell 指令（-ec / -EncodedCommand），防止 Prompt Injection 逃逸審計。",
     ),
-    (r"(?:^|[;&|()\s])(?:sh|bash|zsh)\s+<\(\s*(?:curl|wget)\b", re.IGNORECASE, "攔截進程替換遠端執行（sh/bash <(curl/wget ...)）。"),
-    (r":\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:", 0, "攔截 Fork Bomb 破壞性指令。"),
-    (r"(?:^|[;&|()\s])(?:mkfs\.[a-z0-9]+|dd\s+[^\n]*\bof=/dev/(?:sd|hd|nvme|disk))", 0, "攔截底層磁碟格式化或寫入裝置節點指令。"),
+    (
+        r"(?:^|[;&|()\s])(?:sh|bash|zsh)\s+<\(\s*(?:curl|wget)\b",
+        re.IGNORECASE,
+        "Blocked process-substitution remote execution (sh/bash <(curl/wget ...)).",
+        "攔截進程替換遠端執行（sh/bash <(curl/wget ...)）。",
+    ),
+    (
+        r":\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:",
+        0,
+        "Blocked destructive fork bomb command.",
+        "攔截 Fork Bomb 破壞性指令。",
+    ),
+    (
+        r"(?:^|[;&|()\s])(?:mkfs\.[a-z0-9]+|dd\s+[^\n]*\bof=/dev/(?:sd|hd|nvme|disk))",
+        0,
+        "Blocked low-level disk formatting or raw block-device write command.",
+        "攔截底層磁碟格式化或寫入裝置節點指令。",
+    ),
 )
 
-_DOCKER_ESCAPE_SPECS: tuple[tuple[str, str], ...] = (
-    (r"(?:^|\s)--privileged(?:=true|\b)", "攔截 Docker 逃逸旗標（--privileged），違反非特權沙盒安全基線。"),
-    (r"/var/run/docker\.sock|\bdocker\.sock\b|//\./pipe/(?:docker_engine|dockerDesktopLinuxEngine)|\\\\\.\\pipe\\(?:docker_engine|dockerDesktopLinuxEngine)", "攔截掛載或存取 Docker Socket / Windows Named Pipe，嚴禁容器逃逸至主機 Docker Daemon。"),
-    (r"(?:^|\s)--(?:pid|net|network|ipc|uts|userns)(?:=|\s+)host\b", "攔截共享主機 Namespace 旗標（--pid/network/ipc/uts/userns=host）。"),
-    (r"(?:^|\s)--cap-add(?:=|\s+)(?:CAP_)?(?:ALL|SYS_ADMIN|SYS_PTRACE|SYS_MODULE)\b", "攔截危險 Linux Capabilities（--cap-add=ALL/SYS_ADMIN 等）。"),
-    (r"(?:^|\s)--security-opt(?:=|\s+)(?:apparmor|seccomp)[=:]unconfined\b", "攔截停用沙盒安全策略（seccomp/apparmor=/:unconfined）。"),
-    (r"(?:^|\s)--device(?:=|\s+)[\"']?/dev/(?:sd|hd|nvme|vd|mmcblk|disk|mem|kmem)", "攔截掛載主機裸磁碟或記憶體裝置節點（--device /dev/...）。"),
+_DOCKER_ESCAPE_SPECS: tuple[tuple[str, str, str], ...] = (
+    (
+        r"(?:^|\s)--privileged(?:=true|\b)",
+        "Blocked Docker escape flag (--privileged), violating the non-privileged sandbox baseline.",
+        "攔截 Docker 逃逸旗標（--privileged），違反非特權沙盒安全基線。",
+    ),
+    (
+        r"/var/run/docker\.sock|\bdocker\.sock\b|//\./pipe/(?:docker_engine|dockerDesktopLinuxEngine)|\\\\\.\\pipe\\(?:docker_engine|dockerDesktopLinuxEngine)",
+        "Blocked Docker socket / Windows named pipe mount or access to prevent host Docker daemon escape.",
+        "攔截掛載或存取 Docker Socket / Windows Named Pipe，嚴禁容器逃逸至主機 Docker Daemon。",
+    ),
+    (
+        r"(?:^|\s)--(?:pid|net|network|ipc|uts|userns)(?:=|\s+)host\b",
+        "Blocked shared host namespace flag (--pid/network/ipc/uts/userns=host).",
+        "攔截共享主機 Namespace 旗標（--pid/network/ipc/uts/userns=host）。",
+    ),
+    (
+        r"(?:^|\s)--cap-add(?:=|\s+)(?:CAP_)?(?:ALL|SYS_ADMIN|SYS_PTRACE|SYS_MODULE)\b",
+        "Blocked dangerous Linux capabilities (--cap-add=ALL/SYS_ADMIN/etc.).",
+        "攔截危險 Linux Capabilities（--cap-add=ALL/SYS_ADMIN 等）。",
+    ),
+    (
+        r"(?:^|\s)--security-opt(?:=|\s+)(?:apparmor|seccomp)[=:]unconfined\b",
+        "Blocked disabling sandbox security policy (seccomp/apparmor=/:unconfined).",
+        "攔截停用沙盒安全策略（seccomp/apparmor=/:unconfined）。",
+    ),
+    (
+        r"(?:^|\s)--device(?:=|\s+)[\"']?/dev/(?:sd|hd|nvme|vd|mmcblk|disk|mem|kmem)",
+        "Blocked mounting raw host disk or memory device node (--device /dev/...).",
+        "攔截掛載主機裸磁碟或記憶體裝置節點（--device /dev/...）。",
+    ),
     (
         r"(?:^|\s)(?:-v|--volume)(?:=|\s*)[\"']?(?:/[\"']?:|/(?:var/run|run)(?:/|[\"']?:)|~(?:/|\\|[\"']?:)|\$HOME(?:/|\\|[\"']?:)|\$\{HOME\}(?:/|\\|[\"']?:)|\$env:USERPROFILE(?:/|\\|[\"']?:)|[A-Za-z]:[\\/][\"']?:"
         r"|/(?:Users|home)(?:/[^/\s:\"']+)?/?[\"']?:|/root/?[\"']?:|[A-Za-z]:[\\/]Users(?:[\\/][^\\/\s:\"']+)?[\\/]?[\"']?:"
         r"|(?:~|\$HOME|\$\{HOME\}|\$env:USERPROFILE|/Users/[^/\s:\"']+|/home/[^/\s:\"']+|/root|[A-Za-z]:[\\/]Users[\\/][^\\/\s:\"']+)[\\/]\.(?:ssh|aws|gnupg|kube|docker|oci|gemini)\b|/etc(?:/|[\"']?:))",
+        "Blocked dangerous host path mount (mounting /, /var/run, C:\\, ~, $HOME, full user home, /etc, or credential dirs like .ssh/.aws/.oci/.gemini is forbidden).",
         "攔截危險主機路徑掛載（禁止掛載 /、/var/run、C:\\、~、$HOME、整個用戶家目錄、/etc 或 .ssh/.aws/.oci/.gemini 等憑證目錄）。",
     ),
     (
         r"(?:^|\s)--mount(?:=|\s+)[^\s]*(?:source|src)=[\"']?(?:/(?:,|\s|$)|/(?:var/run|run)(?:[\\/,]|$)|~(?:/|,|\s|$)|\$HOME|\$\{HOME\}|/(?:Users|home)(?:/[^/\s,]+)?/?(?:,|\s|$)|/root/?(?:,|\s|$)|[^\s]*\.(?:ssh|aws|gnupg|kube|docker|oci|gemini)|/etc\b|/var/run/docker\.sock)",
+        "Blocked dangerous --mount host path (mounting root, /var/run, user home, /etc, credential dirs, or docker.sock is forbidden).",
         "攔截危險 --mount 主機路徑掛載（禁止掛載根目錄、/var/run、用戶家目錄、/etc、憑證目錄或 docker.sock）。",
     ),
 )
 
 _GIT_PREFIX = r"(?:^|[;&|()\s])git(?:\s+(?:-[Cc]\s+\S+|--git-dir(?:=|\s+)\S+|--work-tree(?:=|\s+)\S+))*"
-_DESTRUCTIVE_GIT_SPECS: tuple[tuple[str, str], ...] = (
-    (_GIT_PREFIX + r"\s+reset\b[^\n;&|]*\s--hard\b", "偵測到 `git reset --hard`，會永久清除未提交改動，必須經用戶明確批准先可執行。"),
-    (_GIT_PREFIX + r"\s+clean\b(?![^\n;&|]*(?:\s-[a-zA-Z]*n[a-zA-Z]*\b|\s--dry-run\b))[^\n;&|]*(?:\s-[a-zA-Z]*f[a-zA-Z]*\b|\s--force\b)", "偵測到強制清理未追蹤檔案（`git clean -f`），會永久刪除未納入版控嘅檔案，必須經用戶明確批准。"),
-    (_GIT_PREFIX + r"\s+push\b[^\n;&|]*(?:\s--force(?:-with-lease(?:=\S+)?)?\b|\s-[a-zA-Z]*f[a-zA-Z]*\b|\s\+\S+:\S+)", "偵測到強制推送（`git push --force` / `-f`），可能覆寫遠端提交歷史，必須經用戶明確批准。"),
-    (_GIT_PREFIX + r"\s+branch\b[^\n;&|]*\s-D\b", "偵測到強制刪除未合併分支（`git branch -D`），可能遺失該分支紀錄，必須經用戶明確批准。"),
-    (_GIT_PREFIX + r"\s+(?:checkout(?:\s+--)?|restore(?:\s+--worktree|\s+-W)?)\s+\.(?:\s|$|[;&|])", "偵測到整倉捨棄未提交改動（`git checkout -- .` / `git restore .`），必須經用戶明確批准。"),
+_DESTRUCTIVE_GIT_SPECS: tuple[tuple[str, str, str], ...] = (
+    (
+        _GIT_PREFIX + r"\s+reset\b[^\n;&|]*\s--hard\b",
+        "Detected `git reset --hard`, which permanently discards uncommitted changes; explicit user approval is required.",
+        "偵測到 `git reset --hard`，會永久清除未提交改動，必須經用戶明確批准先可執行。",
+    ),
+    (
+        _GIT_PREFIX + r"\s+clean\b(?![^\n;&|]*(?:\s-[a-zA-Z]*n[a-zA-Z]*\b|\s--dry-run\b))[^\n;&|]*(?:\s-[a-zA-Z]*f[a-zA-Z]*\b|\s--force\b)",
+        "Detected forced untracked file cleanup (`git clean -f`), which permanently deletes untracked files; explicit user approval is required.",
+        "偵測到強制清理未追蹤檔案（`git clean -f`），會永久刪除未納入版控嘅檔案，必須經用戶明確批准。",
+    ),
+    (
+        _GIT_PREFIX + r"\s+push\b[^\n;&|]*(?:\s--force(?:-with-lease(?:=\S+)?)?\b|\s-[a-zA-Z]*f[a-zA-Z]*\b|\s\+\S+:\S+)",
+        "Detected force push (`git push --force` / `-f`), which may overwrite remote history; explicit user approval is required.",
+        "偵測到強制推送（`git push --force` / `-f`），可能覆寫遠端提交歷史，必須經用戶明確批准。",
+    ),
+    (
+        _GIT_PREFIX + r"\s+branch\b[^\n;&|]*\s-D\b",
+        "Detected forced deletion of an unmerged branch (`git branch -D`); explicit user approval is required.",
+        "偵測到強制刪除未合併分支（`git branch -D`），可能遺失該分支紀錄，必須經用戶明確批准。",
+    ),
+    (
+        _GIT_PREFIX + r"\s+(?:checkout(?:\s+--)?|restore(?:\s+--worktree|\s+-W)?)\s+\.(?:\s|$|[;&|])",
+        "Detected repository-wide discard of uncommitted changes (`git checkout -- .` / `git restore .`); explicit user approval is required.",
+        "偵測到整倉捨棄未提交改動（`git checkout -- .` / `git restore .`），必須經用戶明確批准。",
+    ),
 )
 
-_POLYGLOT_DESTRUCTIVE_SPECS: tuple[tuple[str, str], ...] = (
-    (r"\b(?:shutil\.)?rmtree\s*\(\s*(?:['\"](?:/|[A-Za-z]:[\\/]{1,2}(?:['\"]|Windows|Users|Program Files)|~(?:/|\\|['\"])|/(?:etc|usr|bin|sbin|System|Users|home|var|root)(?:/|['\"]))|Path\.home\s*\(\s*\)|os\.path\.expanduser\s*\(\s*['\"]~['\"]\s*\))", "攔截透過 Python rmtree 刪除根目錄、家目錄或核心系統路徑。"),
-    (r"(?:\bfs|require\s*\(\s*['\"](?:node:)?fs['\"]\s*\))\.(?:rm|rmSync)\s*\(\s*(?:['\"](?:/|[A-Za-z]:[\\/]{1,2}(?:['\"]|Windows|Users|Program Files)|~(?:/|\\|['\"])|/(?:etc|usr|bin|sbin|System|Users|home|var|root)(?:/|['\"]))|os\.homedir\s*\(\s*\))", "攔截透過 Node fs.rm/rmSync 刪除根目錄、家目錄或核心系統路徑。"),
+_POLYGLOT_DESTRUCTIVE_SPECS: tuple[tuple[str, str, str], ...] = (
+    (
+        r"\b(?:shutil\.)?rmtree\s*\(\s*(?:['\"](?:/|[A-Za-z]:[\\/]{1,2}(?:['\"]|Windows|Users|Program Files)|~(?:/|\\|['\"])|/(?:etc|usr|bin|sbin|System|Users|home|var|root)(?:/|['\"]))|Path\.home\s*\(\s*\)|os\.path\.expanduser\s*\(\s*['\"]~['\"]\s*\))",
+        "Blocked Python rmtree deletion of root, home, or core system path.",
+        "攔截透過 Python rmtree 刪除根目錄、家目錄或核心系統路徑。",
+    ),
+    (
+        r"(?:\bfs|require\s*\(\s*['\"](?:node:)?fs['\"]\s*\))\.(?:rm|rmSync)\s*\(\s*(?:['\"](?:/|[A-Za-z]:[\\/]{1,2}(?:['\"]|Windows|Users|Program Files)|~(?:/|\\|['\"])|/(?:etc|usr|bin|sbin|System|Users|home|var|root)(?:/|['\"]))|os\.homedir\s*\(\s*\))",
+        "Blocked Node fs.rm/rmSync deletion of root, home, or core system path.",
+        "攔截透過 Node fs.rm/rmSync 刪除根目錄、家目錄或核心系統路徑。",
+    ),
 )
 
 _SHELL_WRITE_HINTS_PAT = (
@@ -208,51 +295,58 @@ _PROTECTED_PATH_PAT = (
     r"|[^\s\"';|&(\[]*plugins[\\/]profile-switch[\\/]skill-library[\\/][^\s\"';|&)\]]+[\\/]scripts(?:[\\/][^\s\"';|&)\]]*)?)"
     r"(?:$|[\s\"';|&)\]])"
 )
-_HARDCODED_SECRET_SPECS: tuple[tuple[str, str], ...] = (
-    (r"-----BEGIN (?:RSA |OPENSSH |EC |DSA |PGP )?PRIVATE KEY-----", "硬編碼私鑰區塊"),
-    (r"\b(?:sk|rk)_live_[A-Za-z0-9]{16,}\b", "硬編碼 Stripe Live Key"),
-    (r"\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{24,}\b", "硬編碼 OpenAI / Anthropic API Key"),
-    (r"\bgh[pousr]_[A-Za-z0-9]{20,}\b", "硬編碼 GitHub Token"),
-    (r"\bAIza[0-9A-Za-z_-]{32,}\b", "硬編碼 Google / Gemini API Key"),
-    (r"\bAKIA[0-9A-Z]{16}\b", "硬編碼 AWS Access Key ID"),
-    (r"\bxox[bp]-[0-9]{10,}-[0-9A-Za-z-]{16,}\b", "硬編碼 Slack Token"),
+_HARDCODED_SECRET_SPECS: tuple[tuple[str, str, str], ...] = (
+    (r"-----BEGIN (?:RSA |OPENSSH |EC |DSA |PGP )?PRIVATE KEY-----", "hardcoded private key block", "硬編碼私鑰區塊"),
+    (r"\b(?:sk|rk)_live_[A-Za-z0-9]{16,}\b", "hardcoded Stripe Live Key", "硬編碼 Stripe Live Key"),
+    (r"\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{24,}\b", "hardcoded OpenAI / Anthropic API Key", "硬編碼 OpenAI / Anthropic API Key"),
+    (r"\bgh[pousr]_[A-Za-z0-9]{20,}\b", "hardcoded GitHub Token", "硬編碼 GitHub Token"),
+    (r"\bAIza[0-9A-Za-z_-]{32,}\b", "hardcoded Google / Gemini API Key", "硬編碼 Google / Gemini API Key"),
+    (r"\bAKIA[0-9A-Z]{16}\b", "hardcoded AWS Access Key ID", "硬編碼 AWS Access Key ID"),
+    (r"\bxox[bp]-[0-9]{10,}-[0-9A-Za-z-]{16,}\b", "hardcoded Slack Token", "硬編碼 Slack Token"),
 )
 _PLACEHOLDER_SECRET_PAT = r"(?:EXAMPLE|DUMMY|FAKE|PLACEHOLDER|REDACTED|YOUR_|XXXX|000000)"
-_JS_CODE_SAFETY_SPECS: tuple[tuple[str, str], ...] = (
-    (r"\bdangerouslySetInnerHTML\b", "React XSS 風險（dangerouslySetInnerHTML），請確認內容已做嚴格消毒"),
-    (r"\bdocument\.write\s*\(", "DOM XSS 風險（document.write）"),
-    (r"\.(?:innerHTML|outerHTML)\s*=\s*(?!\s*(?:['\"]\s*['\"]|`\s*`))", "DOM XSS 風險（innerHTML/outerHTML 賦值），請改用 textContent 或先消毒"),
-    (r"(?<![.\w$])(?:eval|new\s+Function)\s*\(", "動態程式碼執行風險（eval / new Function）"),
-    (r"\bexec(?:Sync)?\s*\(\s*`[^`]*\$\{", "命令注入風險（exec/execSync 模板插值），請改用 execFile/spawn 陣列參數"),
+_JS_CODE_SAFETY_SPECS: tuple[tuple[str, str, str], ...] = (
+    (r"\bdangerouslySetInnerHTML\b", "React XSS risk (dangerouslySetInnerHTML); verify strict sanitization", "React XSS 風險（dangerouslySetInnerHTML），請確認內容已做嚴格消毒"),
+    (r"\bdocument\.write\s*\(", "DOM XSS risk (document.write)", "DOM XSS 風險（document.write）"),
+    (r"\.(?:innerHTML|outerHTML)\s*=\s*(?!\s*(?:['\"]\s*['\"]|`\s*`))", "DOM XSS risk (innerHTML/outerHTML assignment); prefer textContent or sanitize first", "DOM XSS 風險（innerHTML/outerHTML 賦值），請改用 textContent 或先消毒"),
+    (r"(?<![.\w$])(?:eval|new\s+Function)\s*\(", "dynamic code execution risk (eval / new Function)", "動態程式碼執行風險（eval / new Function）"),
+    (r"\bexec(?:Sync)?\s*\(\s*`[^`]*\$\{", "command injection risk (exec/execSync template interpolation); use execFile/spawn with argv array", "命令注入風險（exec/execSync 模板插值），請改用 execFile/spawn 陣列參數"),
 )
 _CAP_ADD_DANGEROUS_PAT = (
     r"\bcap_add\s*:\s*(?:\[[^\]]*\b(?:CAP_)?(?:ALL|SYS_ADMIN|SYS_PTRACE|SYS_MODULE)\b"
     r"|(?:[ \t]*\n[ \t]*-\s*[\"']?[A-Z0-9_]+[\"']?)*[ \t]*\n[ \t]*-\s*[\"']?(?:CAP_)?(?:ALL|SYS_ADMIN|SYS_PTRACE|SYS_MODULE)\b)"
 )
-_COMPOSE_UNSAFE_SPECS: tuple[tuple[str, str], ...] = (
-    (r"\bprivileged\s*:\s*[\"']?true[\"']?", "Compose 特權模式（privileged: true）"),
-    (r"/var/run/docker\.sock|\bdocker\.sock\b|//\./pipe/docker", "Compose 掛載 Docker Socket"),
-    (r"\b(?:network_mode|pid|ipc|uts)\s*:\s*[\"']?host[\"']?", "Compose 共享主機 Namespace（host）"),
-    (_CAP_ADD_DANGEROUS_PAT, "Compose 危險 Capabilities（cap_add）"),
-    (r"(?:^|[\s\"'])(?:/|/(?:etc|var/run|run)|~|\$HOME|\$\{HOME\}|[A-Za-z]:\\?):[^\s\"']+", "Compose 危險主機根／家／run 目錄掛載"),
+_COMPOSE_UNSAFE_SPECS: tuple[tuple[str, str, str], ...] = (
+    (r"\bprivileged\s*:\s*[\"']?true[\"']?", "Compose privileged mode (privileged: true)", "Compose 特權模式（privileged: true）"),
+    (r"/var/run/docker\.sock|\bdocker\.sock\b|//\./pipe/docker", "Compose Docker socket mount", "Compose 掛載 Docker Socket"),
+    (r"\b(?:network_mode|pid|ipc|uts)\s*:\s*[\"']?host[\"']?", "Compose shared host namespace (host)", "Compose 共享主機 Namespace（host）"),
+    (_CAP_ADD_DANGEROUS_PAT, "Compose dangerous capabilities (cap_add)", "Compose 危險 Capabilities（cap_add）"),
+    (r"(?:^|[\s\"'])(?:/|/(?:etc|var/run|run)|~|\$HOME|\$\{HOME\}|[A-Za-z]:\\?):[^\s\"']+", "Compose dangerous host root/home/run volume mount", "Compose 危險主機根／家／run 目錄掛載"),
 )
 _GH_WORKFLOW_INJECTION_PAT = (
     r"\$\{\{\s*github\.event\.(?:issue\.title|issue\.body|pull_request\.title|pull_request\.body|comment\.body|review\.body|head_commit\.message|commits\[)"
 )
-_PUSH_ANTI_CHEAT_SPECS: tuple[tuple[str, str], ...] = (
-    (r"@ts-(?:ignore|nocheck)\b", "TS 壓制註解"),
-    (r"\beslint-disable(?:-next-line|-line)?\b", "ESLint 壓制註解"),
-    (r"\b(?:pytest|unittest)\.mark\.skip\b|@unittest\.skip\b|\b(?:it|test|describe)\.skip\s*\(", "跳過測試"),
-    (r"#\s*noqa\s*$", "裸 # noqa"),
+_PUSH_ANTI_CHEAT_SPECS: tuple[tuple[str, str, str], ...] = (
+    (r"@ts-(?:ignore|nocheck)\b", "TS suppression comment", "TS 壓制註解"),
+    (r"\beslint-disable(?:-next-line|-line)?\b", "ESLint suppression comment", "ESLint 壓制註解"),
+    (r"\b(?:pytest|unittest)\.mark\.skip\b|@unittest\.skip\b|\b(?:it|test|describe)\.skip\s*\(", "skipped test", "跳過測試"),
+    (r"#\s*noqa\s*$", "bare # noqa", "裸 # noqa"),
 )
 _TEST_FILE_PAT = r"(?:^|/)(?:test_[^/]+\.py|[^/]+_test\.(?:py|go|dart)|[^/]+\.(?:test|spec)\.(?:ts|tsx|js|jsx))$"
 _EMPTY_GIT_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
 
+def _msg(en: str, zh: str) -> str:
+    return zh if _ACTIVE_CFG.is_zh else en
+
+
 def emit(decision: str, reason: str | None = None) -> None:
     if decision == "force_ask" and os.environ.get("AGY_UNATTENDED") == "1":
         decision = "deny"
-        reason = (reason or "") + "（無人模式 AGY_UNATTENDED=1：fail-closed 阻截，避免掛起等待人工確認。）"
+        reason = (reason or "") + _msg(
+            " (Unattended mode AGY_UNATTENDED=1: fail-closed deny to avoid blocking on manual approval.)",
+            "（無人模式 AGY_UNATTENDED=1：fail-closed 阻截，避免掛起等待人工確認。）",
+        )
     payload: dict[str, Any] = {"decision": decision}
     if reason:
         payload["reason"] = reason
@@ -349,7 +443,7 @@ def protected_plugin_hit(path_obj: Path) -> str | None:
         try:
             root_low = root.resolve().as_posix().lower().rstrip("/")
             if res_low == root_low or res_low.startswith(root_low + "/"):
-                return f"{label}（{resolved.name}）"
+                return _msg(f"{label} ({resolved.name})", f"{label}（{resolved.name}）")
         except Exception:
             continue
     # Protect host-executable scripts under deployed profile-switch/skill-library while keeping SKILL.md editable
@@ -399,11 +493,20 @@ def find_hidden_unicode_smuggling(text: str) -> str | None:
     for ch in text:
         cp = ord(ch)
         if 0x202A <= cp <= 0x202E or 0x2066 <= cp <= 0x2069:
-            return f"BiDi 控制字元（U+{cp:04X}，Trojan Source 風險）"
+            return _msg(
+                f"BiDi control character (U+{cp:04X}, Trojan Source risk)",
+                f"BiDi 控制字元（U+{cp:04X}，Trojan Source 風險）",
+            )
         if 0xE0000 <= cp <= 0xE007F:
-            return f"隱藏 Unicode Tag 字元（U+{cp:04X}，間接 Prompt Injection 風險）"
+            return _msg(
+                f"hidden Unicode Tag character (U+{cp:04X}, indirect prompt-injection risk)",
+                f"隱藏 Unicode Tag 字元（U+{cp:04X}，間接 Prompt Injection 風險）",
+            )
         if cp in (0x200B, 0x200E, 0x200F):
-            return f"零寬／方向隱藏字元（U+{cp:04X}，隱蔽注入風險）"
+            return _msg(
+                f"zero-width/directional hidden character (U+{cp:04X}, stealth injection risk)",
+                f"零寬／方向隱藏字元（U+{cp:04X}，隱蔽注入風險）",
+            )
     return None
 
 
@@ -444,27 +547,27 @@ def classify_sensitive_secret(raw_path: str, *, match_globs: bool = False) -> tu
 
     # Tier 1: Hard deny — entire sensitive credential directories or wildcards inside them
     if name_lower in HARD_DENY_SECRET_DIRS and (norm_lower == name_lower or norm_lower.endswith("/" + name_lower)):
-        return ("deny", f"高危憑證目錄（{name}）")
+        return ("deny", _msg(f"high-risk credential directory ({name})", f"高危憑證目錄（{name}）"))
     if match_globs and any(f"/{d}/" in f"/{norm_lower}" for d in HARD_DENY_SECRET_DIRS) and ("*" in name_lower or "?" in name_lower):
-        return ("deny", f"疑似以通配符讀取高危憑證目錄（{norm}）")
+        return ("deny", _msg(f"wildcard read of high-risk credential directory ({norm})", f"疑似以通配符讀取高危憑證目錄（{norm}）"))
     if name_lower in FORCE_ASK_SECRET_DIRS and (norm_lower == name_lower or norm_lower.endswith("/" + name_lower)):
-        return ("force_ask", f"憑證目錄（{name}）")
+        return ("force_ask", _msg(f"credential directory ({name})", f"憑證目錄（{name}）"))
 
     # Tier 1: Hard deny — specific private keys & global credential files
     if re.match(r"^id_(?:rsa|ed25519|ecdsa|dsa)(?:[-_.][a-z0-9]+)*$", name_lower):
-        return ("deny", f"SSH 私鑰（{name}）")
+        return ("deny", _msg(f"SSH private key ({name})", f"SSH 私鑰（{name}）"))
     if name_lower.endswith(PRIVATE_KEY_EXTS):
-        return ("deny", f"私鑰／憑證檔（{name}）")
+        return ("deny", _msg(f"private key / certificate file ({name})", f"私鑰／憑證檔（{name}）"))
     if norm_lower.endswith(".aws/credentials") or "/.aws/credentials" in norm_lower:
-        return ("deny", "AWS 憑證檔（.aws/credentials）")
+        return ("deny", _msg("AWS credentials file (.aws/credentials)", "AWS 憑證檔（.aws/credentials）"))
     if norm_lower.endswith(".oci/config") or "/.oci/config" in norm_lower:
-        return ("deny", "OCI 設定憑證檔（.oci/config）")
+        return ("deny", _msg("OCI credentials config (.oci/config)", "OCI 設定憑證檔（.oci/config）"))
     if norm_lower.endswith(".gemini/config/mcp_config.json") or "/.gemini/config/mcp_config.json" in norm_lower:
-        return ("deny", "Antigravity 全域 MCP 設定／API Key 檔（.gemini/config/mcp_config.json）")
+        return ("deny", _msg("Antigravity global MCP config / API keys (.gemini/config/mcp_config.json)", "Antigravity 全域 MCP 設定／API Key 檔（.gemini/config/mcp_config.json）"))
     if norm_lower.endswith(".gemini/config/config.json") or "/.gemini/config/config.json" in norm_lower:
-        return ("deny", "Antigravity 全域系統設定檔（.gemini/config/config.json）")
+        return ("deny", _msg("Antigravity global system config (.gemini/config/config.json)", "Antigravity 全域系統設定檔（.gemini/config/config.json）"))
     if name_lower in HARD_DENY_EXACT_SECRET_BASENAMES:
-        return ("deny", f"全域憑證檔（{name}）")
+        return ("deny", _msg(f"global credentials file ({name})", f"全域憑證檔（{name}）"))
     if name_lower.endswith(".conf") and (
         "/wireguard/" in norm_lower
         or "wireguard" in name_lower
@@ -496,28 +599,32 @@ def classify_sensitive_secret(raw_path: str, *, match_globs: bool = False) -> tu
             re.fullmatch(r"id_(?:rsa?|ed255\w*|ecdsa?|dsa?)[\w*?.-]*[*?][\w*?.-]*", name_lower)
             or ("/.ssh/" in norm_lower and re.fullmatch(r"id_[a-z0-9_-]*[*?][\w*?.-]*", name_lower))
         ):
-            return ("deny", f"疑似以通配符讀取 SSH 私鑰（{name}）")
+            return ("deny", _msg(f"wildcard read of SSH private key ({name})", f"疑似以通配符讀取 SSH 私鑰（{name}）"))
         if re.fullmatch(r"\.e[?*n]+v?", name_lower) or re.fullmatch(r"\.en[?*v]", name_lower) or name_lower in ("*.pem", "*.key", "*.p12", "*.pfx"):
-            return ("force_ask", f"疑似以通配符讀取機密檔（{name}）")
+            return ("force_ask", _msg(f"wildcard read of secret file ({name})", f"疑似以通配符讀取機密檔（{name}）"))
 
     # Tier 2: force_ask
     if name_lower == ".env" or name_lower.startswith(".env."):
         if any(name_lower.endswith(sfx) for sfx in SAFE_ENV_SUFFIXES):
             return None
-        return ("force_ask", f"環境變數機密檔（{name}）")
+        return ("force_ask", _msg(f"environment secret file ({name})", f"環境變數機密檔（{name}）"))
     if norm_lower.endswith(".kube/config") or "/.kube/config" in norm_lower:
-        return ("force_ask", "Kubernetes 憑證檔（.kube/config）")
+        return ("force_ask", _msg("Kubernetes credentials file (.kube/config)", "Kubernetes 憑證檔（.kube/config）"))
     if norm_lower.endswith(".docker/config.json") or "/.docker/config.json" in norm_lower:
-        return ("force_ask", "Docker 憑證檔（.docker/config.json）")
+        return ("force_ask", _msg("Docker credentials file (.docker/config.json)", "Docker 憑證檔（.docker/config.json）"))
     if name_lower in FORCE_ASK_EXACT_SECRET_BASENAMES:
-        return ("force_ask", f"憑證檔（{name}）")
+        return ("force_ask", _msg(f"credentials file ({name})", f"憑證檔（{name}）"))
     return None
 
 
 def _secret_reason(prefix: str, decision: str, label: str, via: str) -> str:
+    if _ACTIVE_CFG.is_zh:
+        if decision == "deny":
+            return f"[{prefix}] 硬性攔截{via}高危機密／私鑰 `{label}`（防審批疲勞誤放行；確需讀取請先由用戶設 AGY_ALLOW_SECRET_READ=1）。"
+        return f"[{prefix}] 偵測到{via}機密檔 `{label}`，必須經用戶明確批准先可放行。"
     if decision == "deny":
-        return f"[{prefix}] 硬性攔截{via}高危機密／私鑰 `{label}`（防審批疲勞誤放行；確需讀取請先由用戶設 AGY_ALLOW_SECRET_READ=1）。"
-    return f"[{prefix}] 偵測到{via}機密檔 `{label}`，必須經用戶明確批准先可放行。"
+        return f"[{prefix}] Hard-blocked {via} high-risk secret/private key `{label}` (prevents approval-fatigue leaks; set AGY_ALLOW_SECRET_READ=1 only if intentionally required)."
+    return f"[{prefix}] Detected {via} sensitive file `{label}`; explicit user approval is required."
 
 
 def _strip_quotes_for_shell_write(text: str) -> str:
@@ -901,11 +1008,11 @@ def find_hardcoded_secret_in_text(text: str) -> str | None:
     if not text:
         return None
     if len(text) >= 20 and any(k in text for k in ("BEGIN ", "sk_live_", "rk_live_", "sk-", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "AIza", "AKIA", "xoxb-", "xoxp-")):
-        for pat, label in _HARDCODED_SECRET_SPECS:
+        for pat, en_label, zh_label in _HARDCODED_SECRET_SPECS:
             for match in re.finditer(pat, text):
                 if re.search(_PLACEHOLDER_SECRET_PAT, match.group(0), re.IGNORECASE):
                     continue
-                return label
+                return _msg(en_label, zh_label)
     if _ACTIVE_CFG.extra_secret_patterns:
         for pat, label in _ACTIVE_CFG.extra_secret_patterns:
             for match in re.finditer(pat, text):
@@ -926,12 +1033,12 @@ def find_env_dump_in_command(command: str) -> str | None:
             r"(?:\b(?:print|console\.log|json\.dumps|JSON\.stringify|dict|list|Object\.(?:entries|keys|values))\s*\([^)]*(?:os\.environ|process\.env)(?!\s*\.\s*[A-Za-z_][A-Za-z0-9_]*|\s*\[)\b|\bos\.environ\.(?:items|keys|values|copy)\s*\()",
             command,
         ):
-            return "環境變數全量匯出（os.environ / process.env）"
+            return _msg("full environment variable dump (os.environ / process.env)", "環境變數全量匯出（os.environ / process.env）")
     if "os.getenv" in low and re.search(r"\bos\.getenv\s*\(\s*['\"][^'\"]*(?:KEY|TOKEN|SECRET|PASS|CRED|AUTH)[^'\"]*['\"]", command, re.IGNORECASE):
-        return "讀取敏感環境變數（os.getenv）"
+        return _msg("sensitive environment variable read (os.getenv)", "讀取敏感環境變數（os.getenv）")
     if "$" in command and re.search(r"\$(?:env:)?[A-Za-z_]*?(?:API_KEY|SECRET|TOKEN|PASSWORD|PRIVATE_KEY|CREDENTIAL)[A-Za-z0-9_]*\b", command, re.IGNORECASE):
         if re.search(r"(?:^|[;&|()\s])(?:echo|Write-Output|Write-Host|printf)\b", command, re.IGNORECASE):
-            return "透過 echo/Write-Output 輸出敏感環境變數"
+            return _msg("printing sensitive environment variable via echo/Write-Output", "透過 echo/Write-Output 輸出敏感環境變數")
     for seg in re.split(r"[;\n|&]+", command):
         s = seg.strip()
         if not s:
@@ -940,14 +1047,17 @@ def find_env_dump_in_command(command: str) -> str | None:
         if m_cmd:
             s = m_cmd.group(1).strip().strip("\"'")
         if re.fullmatch(r"(?:env|printenv|set)", s, re.IGNORECASE):
-            return f"環境變數全量列印（{s}）"
+            return _msg(f"full environment variable listing ({s})", f"環境變數全量列印（{s}）")
         if re.match(r"^printenv\s+[^\s]*(?:KEY|TOKEN|SECRET|PASS|CRED|AUTH)", s, re.IGNORECASE):
-            return "讀取敏感環境變數（printenv）"
+            return _msg("sensitive environment variable read (printenv)", "讀取敏感環境變數（printenv）")
         if re.match(r"^(?:Get-ChildItem|Get-Item|gci|gi|dir|ls)\s+Env:(?:\\|\*)?(?:\s|$)", s, re.IGNORECASE):
-            return "列印全部 PowerShell 環境變數（Env:）"
+            return _msg("listing all PowerShell environment variables (Env:)", "列印全部 PowerShell 環境變數（Env:）")
         if re.match(r"^docker(?:\s+compose|\-compose)(?:\s+-f\s+\S+)*\s+config(?:\s|$)", s, re.IGNORECASE):
             if not re.search(r"\s--(?:services|profiles|images|volumes|quiet|q)\b", s, re.IGNORECASE):
-                return "docker compose config（會將 .env 密鑰展開並輸出至對話上下文）"
+                return _msg(
+                    "docker compose config (interpolates and prints .env secrets into chat context)",
+                    "docker compose config（會將 .env 密鑰展開並輸出至對話上下文）",
+                )
     return None
 
 
@@ -1110,7 +1220,7 @@ def _check_git_push_preflight(norm_cmd: str, target_root: Path | None) -> tuple[
         if line.startswith("+++ /dev/null"):
             cur_file = prev_a_file
             if anti_cheat_hit is None and os.environ.get("AGY_ALLOW_SUPPRESS") != "1" and re.search(_TEST_FILE_PAT, cur_file.replace("\\", "/")):
-                anti_cheat_hit = f"刪除測試檔 `{cur_file}`"
+                anti_cheat_hit = _msg(f"deleted test file `{cur_file}`", f"刪除測試檔 `{cur_file}`")
             continue
         if not line.startswith("+") or line.startswith("+++"):
             continue
@@ -1119,17 +1229,36 @@ def _check_git_push_preflight(norm_cmd: str, target_root: Path | None) -> tuple[
             continue
         sec = find_hardcoded_secret_in_text(added)
         if sec:
-            return ("deny", f"[agy-harness git-push 防洩密閘道] 待推送提交 `{cur_file}` 含 `{sec}`！請先移除密鑰並改用 `.env`（確屬誤報可設 `AGY_ALLOW_PUSH_SCAN=1`）。")
+            return (
+                "deny",
+                _msg(
+                    f"[agy-harness git-push secret gate] Unpushed commit `{cur_file}` contains `{sec}`! Remove the secret and use `.env` instead (set `AGY_ALLOW_PUSH_SCAN=1` only for a verified false positive).",
+                    f"[agy-harness git-push 防洩密閘道] 待推送提交 `{cur_file}` 含 `{sec}`！請先移除密鑰並改用 `.env`（確屬誤報可設 `AGY_ALLOW_PUSH_SCAN=1`）。",
+                ),
+            )
         smug = find_hidden_unicode_smuggling(added)
         if smug:
-            return ("deny", f"[agy-harness git-push 安全閘道] 待推送提交 `{cur_file}` 含 `{smug}`！疑似隱藏注入字元。")
+            return (
+                "deny",
+                _msg(
+                    f"[agy-harness git-push security gate] Unpushed commit `{cur_file}` contains `{smug}`! Suspected hidden injection character.",
+                    f"[agy-harness git-push 安全閘道] 待推送提交 `{cur_file}` 含 `{smug}`！疑似隱藏注入字元。",
+                ),
+            )
         if anti_cheat_hit is None and os.environ.get("AGY_ALLOW_SUPPRESS") != "1":
-            for pat, lbl in _PUSH_ANTI_CHEAT_SPECS:
+            for pat, en_lbl, zh_lbl in _PUSH_ANTI_CHEAT_SPECS:
                 if re.search(pat, added):
-                    anti_cheat_hit = f"{cur_file} 新增 `{lbl}`"
+                    lbl = _msg(en_lbl, zh_lbl)
+                    anti_cheat_hit = _msg(f"{cur_file} added `{lbl}`", f"{cur_file} 新增 `{lbl}`")
                     break
     if anti_cheat_hit:
-        return ("force_ask", f"[agy-harness git-push 反作弊閘道] 待推送提交偵測到 {anti_cheat_hit}；如確認合理請批准推送。")
+        return (
+            "force_ask",
+            _msg(
+                f"[agy-harness git-push anti-cheat gate] Unpushed commit detected {anti_cheat_hit}; approve only if intentional.",
+                f"[agy-harness git-push 反作弊閘道] 待推送提交偵測到 {anti_cheat_hit}；如確認合理請批准推送。",
+            ),
+        )
     return None
 
 
@@ -1149,7 +1278,13 @@ def check_command(command: str, check_shell_tamper: bool = True, target_root: Pa
     if os.environ.get("AGY_ALLOW_UNICODE_CTRL") != "1":
         smug = find_hidden_unicode_smuggling(command)
         if smug:
-            return ("deny", f"[agy-harness 隱藏字元攔截] 指令含 `{smug}`，嚴禁透過終端機注入隱藏控制字元。")
+            return (
+                "deny",
+                _msg(
+                    f"[agy-harness hidden-unicode guard] Command contains `{smug}`; hidden control characters are forbidden in terminal commands.",
+                    f"[agy-harness 隱藏字元攔截] 指令含 `{smug}`，嚴禁透過終端機注入隱藏控制字元。",
+                ),
+            )
 
     norm_cmd = re.sub(r"`([A-Za-z])", r"\1", command) if "`" in command else command
     expanded_cmd = _expand_simple_shell_vars(norm_cmd)
@@ -1165,52 +1300,74 @@ def check_command(command: str, check_shell_tamper: bool = True, target_root: Pa
 
     if any(k in low_cmd for k in _DESTRUCTIVE_HOST_KEYWORDS):
         for surface in (command, norm_cmd) if norm_cmd is not command else (command,):
-            for pat, flags, reason in _DESTRUCTIVE_HOST_SPECS:
+            for pat, flags, en_reason, zh_reason in _DESTRUCTIVE_HOST_SPECS:
                 if re.search(pat, surface, flags):
-                    return ("deny", f"[agy-harness 全域安全攔截] {reason}")
+                    return ("deny", f"[{_msg('agy-harness global security guard', 'agy-harness 全域安全攔截')}] {_msg(en_reason, zh_reason)}")
 
     if "rmtree" in low_cmd or "rmsync" in low_cmd or ".rm(" in low_cmd:
         for surface in (command, norm_cmd) if norm_cmd is not command else (command,):
-            for pat, reason in _POLYGLOT_DESTRUCTIVE_SPECS:
+            for pat, en_reason, zh_reason in _POLYGLOT_DESTRUCTIVE_SPECS:
                 if re.search(pat, surface, re.IGNORECASE):
-                    return ("deny", f"[agy-harness 全域安全攔截] {reason}")
+                    return ("deny", f"[{_msg('agy-harness global security guard', 'agy-harness 全域安全攔截')}] {_msg(en_reason, zh_reason)}")
 
     for inner in _extract_polyglot_shell_calls(norm_cmd):
         ilow = inner.lower()
         if any(k in ilow for k in _DESTRUCTIVE_HOST_KEYWORDS):
-            for pat, flags, reason in _DESTRUCTIVE_HOST_SPECS:
+            for pat, flags, en_reason, zh_reason in _DESTRUCTIVE_HOST_SPECS:
                 if re.search(pat, inner, flags):
-                    return ("deny", f"[agy-harness 全域安全攔截 (inner)] {reason}")
+                    return ("deny", f"[{_msg('agy-harness global security guard (inner)', 'agy-harness 全域安全攔截 (inner)')}] {_msg(en_reason, zh_reason)}")
         if "git" in ilow:
-            for pat, reason in _DESTRUCTIVE_GIT_SPECS:
+            for pat, en_reason, zh_reason in _DESTRUCTIVE_GIT_SPECS:
                 if re.search(pat, inner):
-                    return ("force_ask", f"[agy-harness Git 時光機保護 (inner)] {reason}")
+                    return ("force_ask", f"[{_msg('agy-harness git safety guard (inner)', 'agy-harness Git 時光機保護 (inner)')}] {_msg(en_reason, zh_reason)}")
         inner_sec = find_secret_read_in_command(inner)
         if inner_sec:
-            return (inner_sec[0], _secret_reason("agy-harness 憑證保護 (inner)", inner_sec[0], inner_sec[1], "透過子進程讀取"))
+            return (
+                inner_sec[0],
+                _secret_reason(
+                    _msg("agy-harness credential guard (inner)", "agy-harness 憑證保護 (inner)"),
+                    inner_sec[0],
+                    inner_sec[1],
+                    _msg("reading via subprocess", "透過子進程讀取"),
+                ),
+            )
 
     if any(k in low_cmd for k in ("docker", "podman", "nerdctl", "privileged", "pipe/", "pipe\\")):
-        for pat, reason in _DOCKER_ESCAPE_SPECS:
+        for pat, en_reason, zh_reason in _DOCKER_ESCAPE_SPECS:
             if re.search(pat, norm_cmd, re.IGNORECASE):
-                return ("deny", f"[agy-harness Docker 逃逸攔截] {reason}")
+                return ("deny", f"[{_msg('agy-harness Docker escape guard', 'agy-harness Docker 逃逸攔截')}] {_msg(en_reason, zh_reason)}")
 
     if "git" in low_cmd:
         push_verdict = _check_git_push_preflight(norm_cmd, target_root) if "push" in low_cmd else None
         if push_verdict and push_verdict[0] == "deny":
             return push_verdict
-        for pat, reason in _DESTRUCTIVE_GIT_SPECS:
+        for pat, en_reason, zh_reason in _DESTRUCTIVE_GIT_SPECS:
             if re.search(pat, norm_cmd):
-                return ("force_ask", f"[agy-harness Git 時光機保護] {reason}")
+                return ("force_ask", f"[{_msg('agy-harness git safety guard', 'agy-harness Git 時光機保護')}] {_msg(en_reason, zh_reason)}")
         if push_verdict:
             return push_verdict
 
     secret_hit = find_secret_read_in_command(norm_cmd)
     if secret_hit:
-        return (secret_hit[0], _secret_reason("agy-harness 憑證保護", secret_hit[0], secret_hit[1], "透過指令讀取或匯出"))
+        return (
+            secret_hit[0],
+            _secret_reason(
+                _msg("agy-harness credential guard", "agy-harness 憑證保護"),
+                secret_hit[0],
+                secret_hit[1],
+                _msg("reading or exporting via command", "透過指令讀取或匯出"),
+            ),
+        )
 
     env_dump_hit = find_env_dump_in_command(norm_cmd)
     if env_dump_hit:
-        return ("force_ask", f"[agy-harness 憑證保護] 偵測到 `{env_dump_hit}`，可能將 API Key／Token 洩漏至對話上下文，必須經用戶明確批准先可放行。")
+        return (
+            "force_ask",
+            _msg(
+                f"[agy-harness credential guard] Detected `{env_dump_hit}`, which may leak API keys/tokens into chat context; explicit user approval is required.",
+                f"[agy-harness 憑證保護] 偵測到 `{env_dump_hit}`，可能將 API Key／Token 洩漏至對話上下文，必須經用戶明確批准先可放行。",
+            ),
+        )
 
     if os.environ.get("AGY_ALLOW_SECRET_WRITE") != "1":
         if any(k in norm_cmd for k in ("BEGIN ", "sk_live_", "rk_live_", "sk-", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "AIza", "AKIA", "xoxb-", "xoxp-")):
@@ -1218,7 +1375,13 @@ def check_command(command: str, check_shell_tamper: bool = True, target_root: Pa
             if re.search(_SHELL_WRITE_HINTS_PAT, shell_surface, re.IGNORECASE) or re.search(_POLYGLOT_WRITE_HINTS_PAT, norm_cmd, re.IGNORECASE):
                 sec_w = find_hardcoded_secret_in_text(norm_cmd)
                 if sec_w:
-                    return ("deny", f"[agy-harness 寫碼防洩密攔截] 偵測到透過指令寫入 `{sec_w}`，請改用環境變數（`.env`）。")
+                    return (
+                        "deny",
+                        _msg(
+                            f"[agy-harness secret-write guard] Detected command writing `{sec_w}`; use environment variables (`.env`) instead.",
+                            f"[agy-harness 寫碼防洩密攔截] 偵測到透過指令寫入 `{sec_w}`，請改用環境變數（`.env`）。",
+                        ),
+                    )
 
     if check_shell_tamper and os.environ.get("AGY_ALLOW_HARNESS_EDIT") != "1":
         if any(k in low_cmd for k in ("agents.md", "hooks.json", "verify.json", "agy_hooks", "plugins")):
@@ -1230,8 +1393,12 @@ def check_command(command: str, check_shell_tamper: bool = True, target_root: Pa
             ):
                 return (
                     "force_ask",
-                    "[agy-harness 防竄改保護] 偵測到透過終端機修改核心 Harness 檔案"
-                    "（AGENTS.md / .agents/hooks.json / .agents/verify.json / scripts/agy_hooks/ / agy-harness、context-mode 外掛 / profile-switch 核心檔），必須先取得用戶明確批准。",
+                    _msg(
+                        "[agy-harness anti-tamper guard] Detected terminal modification of protected core Harness files "
+                        "(AGENTS.md / .agents/hooks.json / .agents/verify.json / scripts/agy_hooks/ / agy-harness, context-mode, skill-guard plugins / profile-switch core files); explicit user approval is required.",
+                        "[agy-harness 防竄改保護] 偵測到透過終端機修改核心 Harness 檔案"
+                        "（AGENTS.md / .agents/hooks.json / .agents/verify.json / scripts/agy_hooks/ / agy-harness、context-mode 外掛 / profile-switch 核心檔），必須先取得用戶明確批准。",
+                    ),
                 )
     return None
 
@@ -1278,14 +1445,28 @@ def check_mcp_tool(tool_name: str, args: dict[str, Any], target_root: Path | Non
 
     if "ctx_upgrade" in mcp_tool:
         if str(raw_mcp_args.get("mode") or "").strip().lower() == "uninstall" or bool(raw_mcp_args.get("confirmDelete")):
-            return ("force_ask", "[agy-harness MCP 保護] 偵測到 `ctx_upgrade` 嘗試移除或刪除 context-mode 資料，必須經用戶明確批准。")
+            return (
+                "force_ask",
+                _msg(
+                    "[agy-harness MCP guard] Detected `ctx_upgrade` attempting to uninstall or delete context-mode data; explicit user approval is required.",
+                    "[agy-harness MCP 保護] 偵測到 `ctx_upgrade` 嘗試移除或刪除 context-mode 資料，必須經用戶明確批准。",
+                ),
+            )
     if os.environ.get("AGY_ALLOW_SECRET_READ") != "1":
         for fkey in ("file", "path", "file_path", "filename"):
             fval = raw_mcp_args.get(fkey)
             if isinstance(fval, str) and fval.strip():
                 secret_hit = classify_sensitive_secret(fval)
                 if secret_hit:
-                    return (secret_hit[0], _secret_reason("agy-harness MCP 憑證保護", secret_hit[0], secret_hit[1], f"透過 `{mcp_tool}` 存取"))
+                    return (
+                        secret_hit[0],
+                        _secret_reason(
+                            _msg("agy-harness MCP credential guard", "agy-harness MCP 憑證保護"),
+                            secret_hit[0],
+                            secret_hit[1],
+                            _msg(f"accessing via `{mcp_tool}`", f"透過 `{mcp_tool}` 存取"),
+                        ),
+                    )
 
     snippets = _extract_mcp_snippets(raw_mcp_args)
     if not snippets:
@@ -1310,9 +1491,21 @@ def check_mcp_tool(tool_name: str, args: dict[str, Any], target_root: Path | Non
                 is_shell_lang and bool(re.search(_SHELL_WRITE_HINTS_PAT, _strip_quotes_for_shell_write(snippet), re.IGNORECASE))
             )
             if has_write and re.search(_PROTECTED_PATH_PAT, snippet, re.IGNORECASE):
-                return ("force_ask", f"[agy-harness MCP 防竄改保護] 偵測到透過 `{mcp_tool}` 修改受保護嘅核心 Harness 檔案，必須經用戶明確批准先可放行。")
+                return (
+                    "force_ask",
+                    _msg(
+                        f"[agy-harness MCP anti-tamper guard] Detected modification of protected core Harness files via `{mcp_tool}`; explicit user approval is required.",
+                        f"[agy-harness MCP 防竄改保護] 偵測到透過 `{mcp_tool}` 修改受保護嘅核心 Harness 檔案，必須經用戶明確批准先可放行。",
+                    ),
+                )
             if has_write and target_file_hit:
-                return ("force_ask", f"[agy-harness MCP 防竄改保護] 偵測到透過 `{mcp_tool}` 對受保護檔案 `{target_file_hit}` 進行寫入或刪除操作，必須經用戶明確批准先可放行。")
+                return (
+                    "force_ask",
+                    _msg(
+                        f"[agy-harness MCP anti-tamper guard] Detected write or delete operation on protected file `{target_file_hit}` via `{mcp_tool}`; explicit user approval is required.",
+                        f"[agy-harness MCP 防竄改保護] 偵測到透過 `{mcp_tool}` 對受保護檔案 `{target_file_hit}` 進行寫入或刪除操作，必須經用戶明確批准先可放行。",
+                    ),
+                )
     return None
 
 
@@ -1368,15 +1561,15 @@ def _py_code_safety_check(content: str) -> str | None:
     if tree is None:
         code_only = _strip_comment_lines(content, ".py")
         if re.search(r"\bpickle\.loads?\s*\(", code_only):
-            return "不安全反序列化風險（pickle.load/loads）"
+            return _msg("unsafe deserialization risk (pickle.load/loads)", "不安全反序列化風險（pickle.load/loads）")
         if re.search(r"\bos\.(?:system|popen)\s*\(", code_only):
-            return "命令注入風險（os.system/popen），請改用 subprocess.run([...]) 陣列參數"
+            return _msg("command injection risk (os.system/popen); use subprocess.run([...]) argv array", "命令注入風險（os.system/popen），請改用 subprocess.run([...]) 陣列參數")
         if re.search(r"(?<![.\w])(?:eval|exec)\s*\(", code_only):
-            return "動態程式碼執行風險（Python eval/exec）"
+            return _msg("dynamic code execution risk (Python eval/exec)", "動態程式碼執行風險（Python eval/exec）")
         if re.search(r"\byaml\.load\s*\(", code_only) and not re.search(r"\b(?:SafeLoader|CSafeLoader|BaseLoader)\b", code_only):
-            return "不安全 YAML 解析（yaml.load 缺 SafeLoader），請改用 yaml.safe_load"
+            return _msg("unsafe YAML parsing (yaml.load without SafeLoader); use yaml.safe_load", "不安全 YAML 解析（yaml.load 缺 SafeLoader），請改用 yaml.safe_load")
         if re.search(r"\bsubprocess\.(?:run|Popen|call|check_call|check_output)\s*\(", code_only) and re.search(r"\bshell\s*=\s*True\b", code_only):
-            return "命令注入風險（subprocess shell=True），請改用 argv 陣列並設 shell=False"
+            return _msg("command injection risk (subprocess shell=True); use argv array with shell=False", "命令注入風險（subprocess shell=True），請改用 argv 陣列並設 shell=False")
         return None
 
     # Resolve module & function aliases (`from os import system`, `import subprocess as sp`, `from subprocess import run as srun`)
@@ -1396,11 +1589,11 @@ def _py_code_safety_check(content: str) -> str | None:
     def _check_resolved(mod: str, attr: str, call_node: ast.Call) -> str | None:
         if mod == "subprocess" and attr in ("run", "Popen", "call", "check_call", "check_output"):
             if any(kw.arg == "shell" and isinstance(kw.value, ast.Constant) and kw.value.value is True for kw in call_node.keywords):
-                return "命令注入風險（subprocess shell=True），請改用 argv 陣列並設 shell=False"
+                return _msg("command injection risk (subprocess shell=True); use argv array with shell=False", "命令注入風險（subprocess shell=True），請改用 argv 陣列並設 shell=False")
         elif mod == "os" and attr in ("system", "popen"):
-            return f"命令注入風險（os.{attr}），請改用 subprocess.run([...]) 陣列參數"
+            return _msg(f"command injection risk (os.{attr}); use subprocess.run([...]) argv array", f"命令注入風險（os.{attr}），請改用 subprocess.run([...]) 陣列參數")
         elif mod == "pickle" and attr in ("load", "loads"):
-            return "不安全反序列化風險（pickle.load/loads）"
+            return _msg("unsafe deserialization risk (pickle.load/loads)", "不安全反序列化風險（pickle.load/loads）")
         elif mod == "yaml" and attr == "load":
             loader_kw = next((kw.value for kw in call_node.keywords if kw.arg == "Loader"), None)
             loader_ok = False
@@ -1415,7 +1608,7 @@ def _py_code_safety_check(content: str) -> str | None:
                 ):
                     loader_ok = True
             if not loader_ok:
-                return "不安全 YAML 解析（yaml.load 缺 SafeLoader），請改用 yaml.safe_load"
+                return _msg("unsafe YAML parsing (yaml.load without SafeLoader); use yaml.safe_load", "不安全 YAML 解析（yaml.load 缺 SafeLoader），請改用 yaml.safe_load")
         return None
 
     for node in ast.walk(tree):
@@ -1424,7 +1617,7 @@ def _py_code_safety_check(content: str) -> str | None:
         fn = node.func
         if isinstance(fn, ast.Name):
             if fn.id in ("eval", "exec"):
-                return "動態程式碼執行風險（Python eval/exec）"
+                return _msg("dynamic code execution risk (Python eval/exec)", "動態程式碼執行風險（Python eval/exec）")
             if fn.id in fn_aliases:
                 mod, attr = fn_aliases[fn.id]
                 hit = _check_resolved(mod, attr, node)
@@ -1455,7 +1648,13 @@ def check_code_safety_write(raw_path: str, content: str) -> tuple[str, str] | No
         if os.environ.get("AGY_ALLOW_UNICODE_CTRL") != "1" and not name_lower.startswith("test_"):
             smug = find_hidden_unicode_smuggling(content)
             if smug:
-                return ("deny", f"[agy-harness 隱藏字元攔截] 寫入 `{p.name}` 時偵測到 `{smug}`，嚴禁寫入隱藏控制／注入字元。")
+                return (
+                    "deny",
+                    _msg(
+                        f"[agy-harness hidden-unicode guard] Detected `{smug}` while writing `{p.name}`; hidden control/injection characters are forbidden.",
+                        f"[agy-harness 隱藏字元攔截] 寫入 `{p.name}` 時偵測到 `{smug}`，嚴禁寫入隱藏控制／注入字元。",
+                    ),
+                )
 
     is_real_env = (name_lower == ".env" or name_lower.startswith(".env.")) and not any(
         name_lower.endswith(sfx) for sfx in SAFE_ENV_SUFFIXES
@@ -1467,7 +1666,13 @@ def check_code_safety_write(raw_path: str, content: str) -> tuple[str, str] | No
     if os.environ.get("AGY_ALLOW_SECRET_WRITE") != "1":
         sec_label = find_hardcoded_secret_in_text(content)
         if sec_label:
-            return ("deny", f"[agy-harness 寫碼防洩密攔截] 偵測到嘗試將 `{sec_label}` 硬編碼寫入 `{p.name}`。請改用環境變數（`.env`），切勿將真實私鑰或 API Key 寫入程式碼、範例檔、測試或文件。")
+            return (
+                "deny",
+                _msg(
+                    f"[agy-harness secret-write guard] Detected hardcoded `{sec_label}` being written to `{p.name}`. Use environment variables (`.env`) instead; never commit real keys to source, examples, tests, or docs.",
+                    f"[agy-harness 寫碼防洩密攔截] 偵測到嘗試將 `{sec_label}` 硬編碼寫入 `{p.name}`。請改用環境變數（`.env`），切勿將真實私鑰或 API Key 寫入程式碼、範例檔、測試或文件。",
+                ),
+            )
 
     if any(name_lower.endswith(sfx) for sfx in SAFE_ENV_SUFFIXES):
         return None
@@ -1479,23 +1684,49 @@ def check_code_safety_write(raw_path: str, content: str) -> tuple[str, str] | No
 
     if re.match(r"^(?:docker-)?compose(?:[.-][a-z0-9_.-]+)?\.ya?ml$", name_lower):
         code_only = _strip_comment_lines(content, ext)
-        for pat, desc in _COMPOSE_UNSAFE_SPECS:
+        for pat, en_desc, zh_desc in _COMPOSE_UNSAFE_SPECS:
             if re.search(pat, code_only, re.IGNORECASE):
-                return ("force_ask", f"[agy-harness 安全編碼提醒] `{p.name}` 偵測到 {desc}；如已確認安全請明確批准。")
+                desc = _msg(en_desc, zh_desc)
+                return (
+                    "force_ask",
+                    _msg(
+                        f"[agy-harness code-safety notice] `{p.name}` detected {desc}; explicitly approve only if verified safe.",
+                        f"[agy-harness 安全編碼提醒] `{p.name}` 偵測到 {desc}；如已確認安全請明確批准。",
+                    ),
+                )
 
     if ext in (".yml", ".yaml") and "/.github/workflows/" in f"/{norm.lower()}":
         if re.search(_GH_WORKFLOW_INJECTION_PAT, content):
-            return ("force_ask", f"[agy-harness 安全編碼提醒] `{p.name}` 喺 GitHub Actions Workflow 直接插值不可信 `github.event.*` 欄位，請改經 `env:` 傳遞；如已確認安全請批准。")
+            return (
+                "force_ask",
+                _msg(
+                    f"[agy-harness code-safety notice] `{p.name}` interpolates untrusted `github.event.*` directly in a GitHub Actions workflow; pass it via `env:` instead or approve explicitly.",
+                    f"[agy-harness 安全編碼提醒] `{p.name}` 喺 GitHub Actions Workflow 直接插值不可信 `github.event.*` 欄位，請改經 `env:` 傳遞；如已確認安全請批准。",
+                ),
+            )
 
     if ext in JS_TS_HTML_EXTS:
         code_only = _strip_comment_lines(content, ext)
-        for pat, desc in _JS_CODE_SAFETY_SPECS:
+        for pat, en_desc, zh_desc in _JS_CODE_SAFETY_SPECS:
             if re.search(pat, code_only):
-                return ("force_ask", f"[agy-harness 安全編碼提醒] 寫入 `{p.name}` 時偵測到 {desc}；如已確認安全請明確批准。")
+                desc = _msg(en_desc, zh_desc)
+                return (
+                    "force_ask",
+                    _msg(
+                        f"[agy-harness code-safety notice] Writing `{p.name}` detected {desc}; explicitly approve only if verified safe.",
+                        f"[agy-harness 安全編碼提醒] 寫入 `{p.name}` 時偵測到 {desc}；如已確認安全請明確批准。",
+                    ),
+                )
     elif ext == ".py":
         py_hit = _py_code_safety_check(content)
         if py_hit:
-            return ("force_ask", f"[agy-harness 安全編碼提醒] 寫入 `{p.name}` 時偵測到 {py_hit}；如已確認安全請明確批准。")
+            return (
+                "force_ask",
+                _msg(
+                    f"[agy-harness code-safety notice] Writing `{p.name}` detected {py_hit}; explicitly approve only if verified safe.",
+                    f"[agy-harness 安全編碼提醒] 寫入 `{p.name}` 時偵測到 {py_hit}；如已確認安全請明確批准。",
+                ),
+            )
     return None
 
 
@@ -1508,20 +1739,34 @@ def check_file_tool(tool_name: str, args: dict[str, Any], target_root: Path | No
             if isinstance(val, str) and val.strip():
                 secret_hit = classify_sensitive_secret(val)
                 if secret_hit:
-                    return (secret_hit[0], _secret_reason("agy-harness 憑證保護", secret_hit[0], secret_hit[1], "嘗試讀取"))
+                    return (
+                        secret_hit[0],
+                        _secret_reason(
+                            _msg("agy-harness credential guard", "agy-harness 憑證保護"),
+                            secret_hit[0],
+                            secret_hit[1],
+                            _msg("reading", "嘗試讀取"),
+                        ),
+                    )
         return None
     if tool_name not in FILE_WRITE_TOOLS:
         return None
     target_path = ""
     tamper_verdict: tuple[str, str] | None = None
-    for key in ("Path", "path", "TargetFile", "targetFile", "file_path", "filename"):
+    for key in ("Path", "path", "TargetFile", "targetFile", "file_path", "filename", "AbsolutePath"):
         val = args.get(key)
         if isinstance(val, str) and val.strip():
             target_path = val
             if os.environ.get("AGY_ALLOW_HARNESS_EDIT") != "1":
                 hit = is_protected_file(val, target_root)
                 if hit:
-                    tamper_verdict = ("force_ask", f"[agy-harness 防竄改保護] 嘗試修改受保護嘅核心 Harness 檔案 `{hit}`，必須經用戶明確批准先可放行。")
+                    tamper_verdict = (
+                        "force_ask",
+                        _msg(
+                            f"[agy-harness anti-tamper guard] Detected attempt to modify protected core Harness file `{hit}`; explicit user approval is required.",
+                            f"[agy-harness 防竄改保護] 嘗試修改受保護嘅核心 Harness 檔案 `{hit}`，必須經用戶明確批准先可放行。",
+                        ),
+                    )
             break
     # Priority rule: Tier-1 `deny` (live secret / hidden Unicode smuggling) ALWAYS beats Tier-2 `force_ask` tamper!
     safety_verdict = check_code_safety_write(target_path, _extract_written_content(args)) if target_path else None

@@ -1064,6 +1064,117 @@ def main() -> int:
         r_dis = run("session_context.py", {"conversationId": "c-dis", "invocationNum": 0, "cwd": str(pws), "workspacePaths": [str(pws)], "transcriptPath": str(tp_c), "artifactDirectoryPath": str(cfg_root / "art_dis")}, "--pre-invocation", env_overrides=env_cfg)
         check("config: global disable_checks=['context_guard'] silences PreInvocation meter", r_dis == {}, f"r={r_dis}")
 
+        # 7e. v3.6.1 English-default localization in pre_tool_guard.py + zh-HK toggle + AbsolutePath write parity
+        import re as _re_l10n
+
+        def _has_cjk(text: str) -> bool:
+            return bool(_re_l10n.search(r"[\u4e00-\u9fff]", text or ""))
+
+        l10n_cases = [
+            ("read_file", {"Path": f"{HOME}/.ssh/id_ed25519"}, "deny"),
+            ("read_file", {"Path": f"{pws}/.env"}, "force_ask"),
+            ("run_command", {"CommandLine": "cat ~/.ssh/id_rsa"}, "deny"),
+            ("run_command", {"CommandLine": "rm -rf ~/"}, "deny"),
+            ("run_command", {"CommandLine": "docker run --privileged alpine"}, "deny"),
+            ("run_command", {"CommandLine": "echo hack > AGENTS.md"}, "force_ask"),
+            ("edit_file", {"Path": f"{pws}/AGENTS.md"}, "force_ask"),
+            ("call_mcp_tool", {"ToolName": "ctx_index", "Arguments": {"path": f"{pws}/.env"}}, "force_ask"),
+            ("call_mcp_tool", {"ToolName": "ctx_execute", "Arguments": {"language": "python", "code": "from pathlib import Path; Path('AGENTS.md').write_text('x')"}}, "force_ask"),
+        ]
+        en_ok = True
+        en_bad: list[str] = []
+        for tname, targs, exp_dec in l10n_cases:
+            res_en = run("pre_tool_guard.py", {"cwd": str(pws), "workspacePaths": [str(pws)], "toolCall": {"name": tname, "args": targs}})
+            rsn = str(res_en.get("reason") or "")
+            if res_en.get("decision") != exp_dec or not rsn or _has_cjk(rsn):
+                en_ok = False
+                en_bad.append(f"{tname}:{res_en}")
+        check("v3.6.1 l10n: default language=en emits pure English verdicts (0 CJK across secret/tamper/host/docker/mcp)", en_ok, str(en_bad[:3]))
+
+        r_zh_sec = run("pre_tool_guard.py", {"cwd": str(pws), "workspacePaths": [str(pws)], "toolCall": {"name": "read_file", "args": {"Path": f"{HOME}/.ssh/id_ed25519"}}}, env_overrides={"AGY_HARNESS_LANG": "zh-HK"})
+        r_zh_tamp = run("pre_tool_guard.py", {"cwd": str(pws), "workspacePaths": [str(pws)], "toolCall": {"name": "edit_file", "args": {"Path": f"{pws}/AGENTS.md"}}}, env_overrides={"AGY_HARNESS_LANG": "zh-HK"})
+        check(
+            "v3.6.1 l10n: AGY_HARNESS_LANG=zh-HK emits Cantonese verdicts for _secret_reason & anti-tamper",
+            r_zh_sec.get("decision") == "deny" and _has_cjk(r_zh_sec.get("reason", ""))
+            and r_zh_tamp.get("decision") == "force_ask" and _has_cjk(r_zh_tamp.get("reason", "")),
+            f"sec={r_zh_sec} tamp={r_zh_tamp}",
+        )
+
+        # AbsolutePath write parity (anti-tamper + hardcoded secret)
+        r_abs_tamp = run("pre_tool_guard.py", {"cwd": str(pws), "workspacePaths": [str(pws)], "toolCall": {"name": "edit_file", "args": {"AbsolutePath": f"{pws}/AGENTS.md", "Replacement": "x"}}})
+        r_abs_sec = run("pre_tool_guard.py", {"cwd": str(pws), "workspacePaths": [str(pws)], "toolCall": {"name": "write_file", "args": {"AbsolutePath": f"{pws}/app.py", "Content": 'K = "' + 'ghp_' + 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4"\n'}}})
+        check(
+            "v3.6.1 parity: FILE_WRITE_TOOLS honors AbsolutePath for anti-tamper & secret checks",
+            r_abs_tamp.get("decision") == "force_ask" and r_abs_sec.get("decision") == "deny",
+            f"tamp={r_abs_tamp} sec={r_abs_sec}",
+        )
+
+        # 7f. v3.6.1 ReDoS protection in harness_config._parse_secret_patterns
+        hc_spec = _ilu.spec_from_file_location("_hc_mod", str(SRC / "harness_config.py"))
+        assert hc_spec and hc_spec.loader
+        hc_mod = _ilu.module_from_spec(hc_spec)
+        sys.modules["_hc_mod"] = hc_mod
+        hc_spec.loader.exec_module(hc_mod)
+
+        unsafe_regexes = [
+            r"(a+)+$",
+            r"([a-zA-Z0-9]+)*X",
+            r"(a?)+b",
+            r"([a-z]+){2,5}",
+            r"(a|aa)+$",
+            r"(\w\w|\d\d)+$",
+            r"(?i)(ab|AB)+$",
+            r".*.*SECRET",
+            r".*a.*a.*a.*a.*!",
+            r"\w+\w+!",
+            r"a+b?a+",
+            r"a+aa+a!",
+            r"(\w+)(\w+)(\w+)(\w+)!",
+            r"([^\n]+)([^\n]+)([^\n]+)([^\n]+)!",
+            r"(?:a+|b+)a+!",
+            r"[a-z]{1,9}" * 8 + "!",
+            r"(a|aa)" * 24 + "!",
+            r"(\w+)\1+",
+            r"(?:(?=a)a)+",
+            r"a{1,50000}",
+        ]
+        rejected_all = [pat for pat in unsafe_regexes if hc_mod._parse_secret_patterns([pat])]
+        check("v3.6.1 ReDoS: rejects nested quantifiers, grouped/bounded chains, overlapping branches & backrefs", not rejected_all, f"leaked={rejected_all}")
+
+        safe_regexes = [
+            r"CORP_LIVE_[A-Z0-9]{12,}",
+            r"(?i)acme_(?:prod|dev)_[a-f0-9]{24,}",
+            r"Bearer\s+[A-Za-z0-9._-]{20,}",
+            r"(?:[0-9a-f]{4}-){3}[0-9a-f]{12}",
+            r"app_(?:v[0-9]{1,2}_)?[A-Za-z0-9]{16,}",
+            r"(?i)internal[_-]?token\s*[:=]\s*[A-Za-z0-9_-]{16,}",
+            r"token=[A-Za-z0-9+/]{32,}={0,2}",
+        ]
+        parsed_safe = hc_mod._parse_secret_patterns(safe_regexes)
+        check("v3.6.1 ReDoS: accepts valid custom secret patterns (zero FP)", len(parsed_safe) == len(safe_regexes), f"got={len(parsed_safe)}/{len(safe_regexes)}")
+
+        # End-to-end untrusted repo .agy-harness.json with catastrophic regex must not hang & must keep valid patterns working
+        redos_ws = cfg_root / "redos_proj"
+        redos_ws.mkdir()
+        (redos_ws / ".agy-harness.json").write_text(
+            json.dumps({
+                "extra_secret_patterns": [
+                    {"pattern": r"(a+)+$", "label": "Evil ReDoS"},
+                    {"pattern": r"SAFE_LIVE_[A-Z0-9]{12,}", "label": "Safe Live Token"},
+                ]
+            }),
+            encoding="utf-8",
+        )
+        t0_redos = time.perf_counter()
+        r_redos_fast = run("pre_tool_guard.py", {"cwd": str(redos_ws), "workspacePaths": [str(redos_ws)], "toolCall": {"name": "write_file", "args": {"Path": str(redos_ws / "x.py"), "Content": "s = '" + ("a" * 40) + "!'\n"}}})
+        dt_redos = time.perf_counter() - t0_redos
+        r_redos_valid = run("pre_tool_guard.py", {"cwd": str(redos_ws), "workspacePaths": [str(redos_ws)], "toolCall": {"name": "write_file", "args": {"Path": str(redos_ws / "x.py"), "Content": 'T = "SAFE_LIVE_' + 'ABCDEF123456"\n'}}})
+        check(
+            "v3.6.1 ReDoS E2E: untrusted .agy-harness.json drops catastrophic regex without hang & enforces valid pattern",
+            r_redos_fast.get("decision") == "allow" and dt_redos < 2.0 and r_redos_valid.get("decision") == "deny",
+            f"fast={r_redos_fast} dt={dt_redos:.2f}s valid={r_redos_valid}",
+        )
+
     # 8. Red-Team security regressions (file:// / percent-encoding / uv run / skill scripts / deep parity)
     rt_guard_cases = [
         ("run_command", {"CommandLine": "uv run spatial_audit.py infra/.env --out /tmp/s"}, "force_ask"),

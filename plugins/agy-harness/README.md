@@ -1,6 +1,6 @@
-# AGY Agent Harness (v3.6.0)
+# AGY Agent Harness (v3.6.1)
 
-Deterministic safety guardrails, multi-file anti-drift verification, L2 memory hydration, and telemetry self-auditing packaged as a single Antigravity global plugin — **zero third-party dependencies** (pure Python 3.9+ stdlib) and lean always-on rules (<1 KB / ~300 tokens per turn).
+Deterministic safety guardrails, multi-file anti-drift verification, L2 memory hydration, and telemetry self-auditing packaged as a single Antigravity global plugin — **zero third-party dependencies** (pure Python 3.9+ stdlib) and lean always-on rules (7 lines / ~1.8 KB / ~522 tokens per turn).
 
 ## Included Components
 - **Lean & Conditional Rules (`rules/`)**:

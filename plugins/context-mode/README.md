@@ -10,6 +10,11 @@ Self-contained Antigravity plugin wrapping the open-source [`mksglu/context-mode
   - Supports explicit `CTX_HOOK_BYPASS=1` prefix when raw full output is intentionally required.
 - **Zero Global npm Pollution**: Dependencies install inside the plugin directory (`npm install --no-audit --no-fund`) so Antigravity launches cleanly offline.
 
+## Security Notice (Standalone Installation)
+Installing `context-mode` standalone **without `agy-harness`** runs `scripts/launcher.mjs` with an `os.homedir()` root fallback whenever `CTX_ROOT_DIR` is unset and Antigravity launches the server from `~/.gemini/config/plugins/`, without `agy-harness` `PreToolUse` secret/credential file guards on `ctx_index` and `ctx_execute`.
+
+For safe operation, either install `agy-harness` alongside `context-mode` (the default in `install.sh` / `install.ps1`) or explicitly pin `CTX_ROOT_DIR` to a single workspace directory.
+
 ## Updating the Upstream `context-mode` Dependency
 1. Update `"context-mode"` version in `package.json`.
 2. Run `npm install --no-audit --no-fund` inside the installed plugin directory (or re-run `./install.sh --upgrade`).
