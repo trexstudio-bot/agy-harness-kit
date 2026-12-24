@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "context-mode": {
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/scripts/launcher.mjs",
+        "--agent",
+        "gemini"
+      ]
+    }
+  }
+}

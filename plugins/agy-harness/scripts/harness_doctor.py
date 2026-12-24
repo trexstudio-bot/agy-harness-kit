@@ -1,0 +1,474 @@
+#!/usr/bin/env python3
+"""Unified health & integrity watchdog for agy-harness v3.5.0.
+
+Checks in one fast deterministic pass:
+1. Deploy parity between workspace global-plugin/<name>/ and ~/.gemini/config/plugins/<name>/
+2. JSON & Python syntax validity across agy-harness scripts & manifests
+3. Full regression test suite (`tests/test_harness.py`)
+4. Cross-project FTS5 knowledge base readiness (`kb_search.py stats`)
+5. Enabled MCP server runtime integrity (`mcp_config.json`, binaries & `${PLUGIN_ROOT}` entrypoints)
+6. L1/L2 hygiene budgets (`AGENTS.md` < 150 lines, `progress.md` <= 120 lines)
+7. Optional `--with-osv` dependency CVE scan via docker-compose.sandbox.yml (`osv-scan`)
+
+Python 3.9+ standard library only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import filecmp
+import json
+import os
+import py_compile
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+for _stream in (sys.stdin, sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+
+PLUGIN_ROOT = Path(__file__).resolve().parents[1]
+PLUGINS_DIR = Path.home() / ".gemini" / "config" / "plugins"
+PARITY_PLUGINS = (
+    "agy-harness",
+    "context-mode",
+    "skill-guard",
+)
+CORE_MCP_PLUGINS = (
+    "context-mode",
+)
+IGNORE_NAMES = {
+    ".DS_Store",
+    "__pycache__",
+    "node_modules",
+    ".venv",
+    "dist",
+    ".git",
+}
+SAFE_RUNTIME_DOTFILES = {".DS_Store", ".git", ".venv", ".pytest_cache", ".ruff_cache"}
+
+
+def compare_trees(src: Path, dst: Path, root_ignore: set[str] | None = None) -> list[str]:
+    diffs: list[str] = []
+    base_ignore = list(IGNORE_NAMES)
+    top_ignore = list(IGNORE_NAMES | (root_ignore or set()))
+
+    def _walk(a: Path, b: Path, rel: str = "") -> None:
+        if not a.is_dir() or not b.is_dir():
+            diffs.append(f"missing dir: {rel or a.name}")
+            return
+        dcmp = filecmp.dircmp(a, b, ignore=top_ignore if rel == "" else base_ignore)
+        for name in dcmp.left_only:
+            diffs.append(f"only in source: {rel}{name}")
+        for name in dcmp.right_only:
+            if name in SAFE_RUNTIME_DOTFILES:
+                continue
+            diffs.append(f"only in installed: {rel}{name}")
+        for name in dcmp.diff_files:
+            diffs.append(f"modified: {rel}{name}")
+        for name in dcmp.same_files:
+            try:
+                if not filecmp.cmp(a / name, b / name, shallow=False):
+                    diffs.append(f"modified(content): {rel}{name}")
+            except OSError:
+                diffs.append(f"unreadable: {rel}{name}")
+        for name in dcmp.common_funny:
+            diffs.append(f"type-mismatch: {rel}{name}")
+        for name in dcmp.funny_files:
+            diffs.append(f"uncomparable: {rel}{name}")
+        for sub in dcmp.common_dirs:
+            _walk(a / sub, b / sub, f"{rel}{sub}/")
+
+    _walk(src, dst)
+    return diffs
+
+
+def _find_plugin_source_dir(workspace: Path) -> Path | None:
+    for cand in (workspace / "plugins", workspace / "global-plugin"):
+        if cand.is_dir():
+            return cand
+    return None
+
+
+def discover_parity_plugins(workspace: Path) -> list[str]:
+    gp = _find_plugin_source_dir(workspace)
+    if gp is None:
+        return list(PARITY_PLUGINS)
+    found = sorted(
+        d.name for d in gp.iterdir()
+        if d.is_dir() and (d / "plugin.json").is_file()
+    )
+    return found or list(PARITY_PLUGINS)
+
+
+def check_parity(workspace: Path) -> tuple[bool, str]:
+    gp = _find_plugin_source_dir(workspace)
+    if gp is None:
+        return True, "skip (workspace has no plugins/ or global-plugin/)"
+    issues: list[str] = []
+    checked = 0
+    for name in discover_parity_plugins(workspace):
+        src = gp / name
+        dst = PLUGINS_DIR / name
+        if not src.is_dir():
+            continue
+        checked += 1
+        if not dst.is_dir():
+            issues.append(f"{name}: not installed in {dst}")
+            continue
+        diffs = compare_trees(src, dst)
+        if diffs:
+            issues.append(f"{name}: {', '.join(diffs[:4])}" + (f" (+{len(diffs)-4})" if len(diffs) > 4 else ""))
+    if issues:
+        return False, "; ".join(issues) + " | fix: run ./install.sh --upgrade (or install.ps1 -Upgrade)"
+    return True, f"{checked}/{checked} plugins byte-identical"
+
+
+def check_syntax() -> tuple[bool, str]:
+    errors: list[str] = []
+    checked_roots = [PLUGIN_ROOT]
+    for sibling in ("context-mode", "skill-guard", "profile-switch"):
+        for base in (PLUGIN_ROOT.parent, PLUGINS_DIR):
+            cand = base / sibling
+            if cand.is_dir() and cand.resolve() not in {r.resolve() for r in checked_roots}:
+                checked_roots.append(cand)
+                break
+
+    for root in checked_roots:
+        for rel in ("plugin.json", "hooks.json", "mcp_config.json", "scripts/profiles.json"):
+            jf = root / rel
+            if jf.is_file():
+                try:
+                    json.loads(jf.read_text(encoding="utf-8"))
+                except Exception as exc:
+                    errors.append(f"{root.name}/{rel}: {exc}")
+        scripts_dir = root / "scripts"
+        if scripts_dir.is_dir():
+            for pyf in sorted(scripts_dir.glob("*.py")):
+                try:
+                    py_compile.compile(str(pyf), doraise=True)
+                except py_compile.PyCompileError as exc:
+                    errors.append(f"{root.name}/{pyf.name}: {exc.msg}")
+        for extra_skill_dir in (root / "skills", root / "skill-library"):
+            if extra_skill_dir.is_dir():
+                for pyf in sorted(extra_skill_dir.glob("*/scripts/*.py")):
+                    try:
+                        py_compile.compile(str(pyf), doraise=True)
+                    except py_compile.PyCompileError as exc:
+                        errors.append(f"{root.name}/{pyf.relative_to(root).as_posix()}: {exc.msg}")
+    if errors:
+        return False, "; ".join(errors[:4]) + (f" (+{len(errors)-4})" if len(errors) > 4 else "")
+    names = ", ".join(r.name for r in checked_roots)
+    return True, f"manifests & scripts/*.py valid ({names})"
+
+
+def check_regression() -> tuple[bool, str]:
+    test_script = PLUGIN_ROOT / "tests" / "test_harness.py"
+    if not test_script.is_file():
+        return False, f"missing {test_script}"
+    proc = subprocess.run(
+        [sys.executable, str(test_script), str(PLUGIN_ROOT / "scripts")],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=60,
+    )
+    tail = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
+    summary = tail[-1] if tail else f"exit {proc.returncode}"
+    ok = proc.returncode == 0
+
+    parts = [f"harness({summary})"]
+    for sibling, test_rel in (
+        ("context-mode", "tests/test_context_mode_hook.py"),
+        ("skill-guard", "tests/test_skill_guard.py"),
+    ):
+        sib_test = None
+        for base in (PLUGIN_ROOT.parent, PLUGINS_DIR):
+            cand = base / sibling / test_rel
+            if cand.is_file():
+                sib_test = cand
+                break
+        if sib_test is not None:
+            cproc = subprocess.run(
+                [sys.executable, str(sib_test)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=60,
+            )
+            ctail = [ln.strip() for ln in (cproc.stdout + "\n" + cproc.stderr).splitlines() if ln.strip()]
+            csum = ctail[-1] if ctail else f"exit {cproc.returncode}"
+            ok = ok and (cproc.returncode == 0)
+            parts.append(f"{sibling}({csum})")
+
+    return ok, " + ".join(parts)
+
+
+def check_redline_evals() -> tuple[bool, str]:
+    eval_script = PLUGIN_ROOT / "tests" / "redline_evals.py"
+    if not eval_script.is_file():
+        return False, f"missing {eval_script}"
+    proc = subprocess.run(
+        [sys.executable, str(eval_script)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=60,
+    )
+    tail = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
+    return proc.returncode == 0, tail[-1] if tail else f"exit {proc.returncode}"
+
+
+def check_unhobbling_audit(workspace: Path) -> tuple[bool, str]:
+    audit_script = PLUGIN_ROOT / "scripts" / "harness_audit.py"
+    if not audit_script.is_file():
+        return False, f"missing {audit_script}"
+    proc = subprocess.run(
+        [sys.executable, str(audit_script), "--workspace", str(workspace), "--json"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=20,
+    )
+    try:
+        data = json.loads(proc.stdout)
+        score = data.get("score", 0)
+        b = data.get("always_on_bytes", 0)
+        tok = data.get("estimated_always_on_tokens", 0)
+        return bool(data.get("healthy")), f"score={score}/100 | always_on={b:,}B (~{tok:,} tok/turn)"
+    except Exception:
+        return False, (proc.stderr.strip() or proc.stdout.strip() or f"exit {proc.returncode}")
+
+
+def check_kb() -> tuple[bool, str]:
+    kb_script = PLUGIN_ROOT / "scripts" / "kb_search.py"
+    if not kb_script.is_file():
+        return False, "kb_search.py missing"
+    proc = subprocess.run(
+        [sys.executable, str(kb_script), "stats"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=15,
+    )
+    out = proc.stdout.strip() or proc.stderr.strip()
+    return proc.returncode == 0, out
+
+
+def _expand_plugin_vars(value: str, plugin_dir: Path) -> str:
+    expanded = value.replace("${PLUGIN_ROOT}", str(plugin_dir)).replace("${CLAUDE_PLUGIN_ROOT}", str(plugin_dir))
+    return os.path.expanduser(expanded)
+
+
+def _which_command(cmd: str) -> str | None:
+    found = shutil.which(cmd)
+    if found or os.name == "nt":
+        return found
+    extra = os.pathsep.join(["/opt/homebrew/bin", "/usr/local/bin", str(Path.home() / ".local" / "bin")])
+    return shutil.which(cmd, path=extra)
+
+
+def _is_plugin_enabled(pdir: Path, plugins_map: dict[str, Any] | None) -> bool:
+    """Resolve Antigravity plugin enablement: config.json `enabled` overrides plugin.json `disabled` (default enabled)."""
+    name = pdir.name
+    if isinstance(plugins_map, dict):
+        meta = plugins_map.get(name)
+        if isinstance(meta, dict) and "enabled" in meta:
+            return bool(meta.get("enabled"))
+    pjson = pdir / "plugin.json"
+    if pjson.is_file():
+        try:
+            pdata = json.loads(pjson.read_text(encoding="utf-8"))
+            if isinstance(pdata, dict) and pdata.get("disabled") is True:
+                return False
+        except Exception:
+            pass
+    return True
+
+
+def check_mcp_runtime(
+    plugins_dir: Path = PLUGINS_DIR,
+    config_path: Path | None = None,
+) -> tuple[bool, str]:
+    """Verify enabled MCP plugins have valid mcp_config.json, runnable binaries & existing entrypoints."""
+    if not plugins_dir.is_dir():
+        return True, f"skip (no plugins dir: {plugins_dir})"
+
+    cfg_file = config_path if config_path is not None else (plugins_dir.parent / "config.json")
+    plugins_map: dict[str, Any] | None = None
+    mode = "all-enabled"
+    try:
+        cfg_data = json.loads(cfg_file.read_text(encoding="utf-8"))
+        raw_map = cfg_data.get("plugins") if isinstance(cfg_data, dict) else None
+        if isinstance(raw_map, dict):
+            plugins_map = raw_map
+        else:
+            mode = "core-only"
+    except (PermissionError, OSError, json.JSONDecodeError):
+        mode = "core-only"
+
+    if mode == "all-enabled":
+        candidate_dirs = [
+            p for p in sorted(plugins_dir.iterdir(), key=lambda x: x.name.lower())
+            if p.is_dir() and _is_plugin_enabled(p, plugins_map)
+        ]
+    else:
+        candidate_dirs = [
+            plugins_dir / core
+            for core in CORE_MCP_PLUGINS
+            if (plugins_dir / core).is_dir() and _is_plugin_enabled(plugins_dir / core, None)
+        ]
+
+    issues: list[str] = []
+    checked_servers = 0
+    checked_plugins: list[str] = []
+
+    for pdir in candidate_dirs:
+        name = pdir.name
+        mcp_file = pdir / "mcp_config.json"
+        if not mcp_file.is_file():
+            continue
+        checked_plugins.append(name)
+        try:
+            mcp_data = json.loads(mcp_file.read_text(encoding="utf-8"))
+        except Exception as exc:
+            issues.append(f"{name}: invalid mcp_config.json ({exc})")
+            continue
+        servers = mcp_data.get("mcpServers") if isinstance(mcp_data, dict) else None
+        if not isinstance(servers, dict):
+            issues.append(f"{name}: mcp_config.json missing mcpServers")
+            continue
+
+        for srv_name, spec in servers.items():
+            if not isinstance(spec, dict):
+                continue
+            checked_servers += 1
+            if spec.get("url") or spec.get("serverUrl"):
+                continue  # Remote HTTP/SSE MCP server
+            raw_cmd = str(spec.get("command") or "").strip()
+            if not raw_cmd:
+                issues.append(f"{name}/{srv_name}: missing command")
+                continue
+            cmd = _expand_plugin_vars(raw_cmd, pdir)
+            if "/" in cmd or "\\" in cmd:
+                cmd_path = Path(cmd)
+                if not cmd_path.is_file():
+                    issues.append(f"{name}/{srv_name}: missing binary {cmd}")
+                elif os.name != "nt" and not os.access(cmd_path, os.X_OK):
+                    issues.append(f"{name}/{srv_name}: not executable {cmd}")
+            elif not _which_command(cmd):
+                issues.append(f"{name}/{srv_name}: command not found in PATH ({cmd})")
+
+            args_list = spec.get("args")
+            if isinstance(args_list, list):
+                for raw_arg in args_list:
+                    if isinstance(raw_arg, str) and ("${PLUGIN_ROOT}" in raw_arg or "${CLAUDE_PLUGIN_ROOT}" in raw_arg):
+                        arg_path = Path(_expand_plugin_vars(raw_arg, pdir))
+                        if not arg_path.exists():
+                            issues.append(f"{name}/{srv_name}: missing entrypoint {arg_path.name}")
+
+    if issues:
+        return False, "; ".join(issues[:4]) + (f" (+{len(issues) - 4})" if len(issues) > 4 else "")
+    if checked_servers == 0:
+        return True, f"0 enabled MCP servers ({mode})"
+    return True, f"{checked_servers}/{checked_servers} MCP servers ready ({mode}: {', '.join(checked_plugins)})"
+
+
+def check_hygiene(workspace: Path) -> tuple[bool, str]:
+    notes: list[str] = []
+    ok = True
+    agents = workspace / "AGENTS.md"
+    if agents.is_file():
+        cnt = len(agents.read_text(encoding="utf-8").splitlines())
+        notes.append(f"AGENTS.md={cnt}L")
+        if cnt >= 150:
+            ok = False
+    prog = workspace / "progress.md"
+    if prog.is_file():
+        cnt = len(prog.read_text(encoding="utf-8").splitlines())
+        notes.append(f"progress.md={cnt}L")
+        if cnt > 120:
+            ok = False
+            notes.append("(needs l2-dreaming-consolidate)")
+    return ok, ", ".join(notes) if notes else "no L1/L2 files in workspace"
+
+
+def check_osv(workspace: Path) -> tuple[bool, str]:
+    compose = workspace / "docker-compose.sandbox.yml"
+    if not compose.is_file() or not shutil.which("docker"):
+        return True, "skip (no docker-compose.sandbox.yml or docker)"
+    proc = subprocess.run(
+        ["docker", "compose", "-f", "docker-compose.sandbox.yml", "--profile", "sec", "run", "--rm", "osv-scan"],
+        cwd=str(workspace),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=120,
+    )
+    lines = [ln.strip() for ln in (proc.stdout + "\n" + proc.stderr).splitlines() if ln.strip()]
+    tail = lines[-1] if lines else f"exit {proc.returncode}"
+    return proc.returncode == 0, tail
+
+
+def check_version_drift() -> tuple[bool, str]:
+    pjson = PLUGIN_ROOT / "plugin.json"
+    readme = PLUGIN_ROOT / "README.md"
+    if not pjson.is_file() or not readme.is_file():
+        return True, "skip"
+    ver = str(json.loads(pjson.read_text(encoding="utf-8")).get("version") or "").strip()
+    header = readme.read_text(encoding="utf-8").splitlines()[0] if readme.read_text(encoding="utf-8").splitlines() else ""
+    if ver and ver not in header:
+        return False, f"version drift: plugin.json={ver} vs README='{header}'"
+    return True, f"v{ver} aligned"
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="AGY Harness v3.5.0 full health doctor.")
+    parser.add_argument("--workspace", default=os.getcwd(), help="Target workspace root.")
+    parser.add_argument("--with-osv", action="store_true", help="Also run osv-scan dependency CVE check.")
+    parser.add_argument("--json", action="store_true", help="Output JSON.")
+    args = parser.parse_args()
+
+    workspace = Path(args.workspace).resolve()
+    checks: list[tuple[str, bool, str]] = [
+        ("syntax", *check_syntax()),
+        ("regression", *check_regression()),
+        ("redline_evals", *check_redline_evals()),
+        ("unhobbling_audit", *check_unhobbling_audit(workspace)),
+        ("knowledge_fts5", *check_kb()),
+        ("deploy_parity", *check_parity(workspace)),
+        ("mcp_runtime", *check_mcp_runtime()),
+        ("l1_l2_hygiene", *check_hygiene(workspace)),
+        ("version_drift", *check_version_drift()),
+    ]
+    if args.with_osv:
+        checks.append(("osv_cve_scan", *check_osv(workspace)))
+
+    all_ok = all(ok for _, ok, _ in checks)
+    if args.json:
+        payload: dict[str, Any] = {
+            "healthy": all_ok,
+            "workspace": str(workspace),
+            "checks": [{"name": n, "ok": ok, "detail": d} for n, ok, d in checks],
+        }
+        sys.stdout.write(json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
+    else:
+        status = "HEALTHY" if all_ok else "ISSUES_FOUND"
+        print(f"=== AGY Harness Doctor: {status} ===")
+        for name, ok, detail in checks:
+            print(f"[{'OK' if ok else 'FAIL'}] {name:15s}: {detail}")
+
+    return 0 if all_ok else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

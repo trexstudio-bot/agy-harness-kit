@@ -1,0 +1,9 @@
+{
+  "name": "agy-plugin-context-mode",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Self-contained Antigravity plugin wrapper for mksglu/context-mode",
+  "dependencies": {
+    "context-mode": "2.2.21"
+  }
+}

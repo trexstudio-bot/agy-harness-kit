@@ -1,0 +1,41 @@
+# Changelog
+
+All notable changes to **AGY Harness Kit** are documented in this file.
+This project adheres to [Semantic Versioning](https://semver.org/).
+
+## [3.6.0] - 2026-12-25
+
+### Added
+- **`critical-architect` skill (0 idle tokens)**: Proactive blind-spot & Unknown-Unknowns auditor, high-density concept pack extractor, and execution-contract synthesizer with ultra-lazy triggers (`??`, `think`, `crit`, `roast`, `audit`) and instant escape hatch (`just do it` / `skip`).
+- **`spatial-ui-gate` skill (0 idle tokens)**: Hardened Playwright Desktop/Mobile/3D WebGL geometry & visual verification gate (`scripts/spatial_audit.py`) with SSRF, local-file, credential-directory, and cloud IMDS blocks.
+- **Upgraded `/run-workflow` blueprints (`workflow-feature-fleet` & `workflow-review-fix`)**: Added `with_budget()` / `BudgetExceeded` guards, `tokens_used()` reporting, `out_of_scope_files` verification, repro-test-first fixing, and Orchestrator (Neon) / Gemini Carbon / `/teamwork` routing guidance.
+
+### Fixed & Hardened
+- **Red-Team Security Patches**:
+  - `pre_tool_guard.py`: Blocked `file://` URL and percent-encoding (`%2e`, `%5f`, `%2f`) secret bypasses; added runner argument scanning for `uv`, `uvx`, `python`, `python3`, `node`, and `npx`; protected deployed executable skill scripts against tampering.
+  - `stop_verify.py`: Marked `uv run` and `uvx` as mutating commands on `PostToolUse` and added syntax compilation checks for `skills/*/scripts/*.py`.
+  - `harness_doctor.py`: Upgraded `compare_trees()` to perform deep byte-level comparison (`shallow=False`), report `common_funny`/`funny_files`, replace wildcard dotfile ignoring with explicit `SAFE_RUNTIME_DOTFILES`, and support root-anchored `root_ignore`.
+- **Windows Full Cross-Platform Support**:
+  - Enforced UTF-8 stdio (`sys.stdin`/`sys.stdout`/`sys.stderr.reconfigure`) and UTF-8 `subprocess.run` decoding across all hooks, CLIs, and test suites (eliminating `cp1252` `UnicodeEncodeError`).
+  - Handled Windows NTFS filename and symlink-privilege constraints in `test_skill_guard.py` and added end-to-end `install.ps1` lifecycle verification to Windows CI.
+
+## [3.5.0] - 2026-12-25
+
+### Added
+- **Standalone Open-Source Distribution (`agy-harness-kit`)**: Clean repository packaging the three core plugins (`agy-harness` v3.5.0, `skill-guard` v3.0.0, `context-mode` v2.4.1) with zero personal workspace history or machine-specific paths.
+- **External User & Project Configuration (`harness_config.py`)**:
+  - Global user config (`~/.gemini/config/agy-harness.json`, anti-tamper protected, preserved across upgrades) supporting `language` (`en` / `zh-HK`), custom context thresholds, `blind_review_threshold`, `max_agents_md_lines`, additive `extra_secret_filenames` / `extra_secret_patterns`, and allowlisted `disable_checks`.
+  - Monotonic project config (`.agy-harness.json`) that can tighten secret protections without weakening global guardrails.
+- **English-Default Rules & Opt-In Cantonese Pack**: Clean English rules/skills/docs by default, plus `locales/AGENTS.zh-HK.md` selectable via `--lang zh-HK` (or `-Lang zh-HK`).
+- **Cross-Platform Installer, Upgrader & Rollback (`install.sh`, `install.ps1`)**: Supports `--plugins`, `--upgrade`, `--version <tag>`, `--rollback`, `--uninstall`, `--lang`, `--dry-run`, automatic timestamped backups, config preservation, and post-install `harness_doctor.py` checks.
+- **Deterministic Release Packager (`scripts/package_release.py`)**: Generates reproducible `.zip` bundles, `SHA256SUMS`, and schema-validated `marketplace.json` catalogs.
+- **Custom Vector Logos (`assets/logo.svg`)**: All three plugins pass `agy plugin validate --strict` with zero warnings.
+- **Three-Platform GitHub Actions CI & Release Workflows**: Automated macOS, Ubuntu, and Windows testing plus `skill-guard` dogfood scanning.
+
+### Fixed & Hardened (`agy-harness` v3.5.0 & `context-mode` v2.4.1)
+- Multi-worktree isolation for `.agy_harness_dirty.<hash>` and `.agy_session_base_sha.<hash>`.
+- Empty-repo (0 commits), root-commit, and `git commit --amend` safe anti-reward-hacking diff resolution via `EMPTY_GIT_TREE`.
+- Trust Gate enforcement on host TypeScript/Python/Rust/Go typecheckers (`tsc`, `pyright`, `cargo check`, `go vet`).
+- Zero mid-turn `PreInvocation` noise (`invocationNum > 0` fast-exits `{}`) and calibrated 160K/240K thresholds on 1M-window models.
+- `git push --all` / `--mirror` / explicit refspec pre-flight secret and deleted-test checks.
+- Scrubbed-env `context-mode` MCP launcher (`launcher.mjs`) preserving `PATH` while stripping host secrets.

@@ -1,0 +1,142 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test-matrix:
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Validate plugin manifests & JSON syntax
+        shell: python
+        run: |
+          import json
+          from pathlib import Path
+          for rel in (
+              "plugins/agy-harness/plugin.json",
+              "plugins/agy-harness/hooks.json",
+              "plugins/skill-guard/plugin.json",
+              "plugins/context-mode/plugin.json",
+              "plugins/context-mode/hooks.json",
+              "plugins/context-mode/mcp_config.json",
+              "plugins/context-mode/package.json",
+              "marketplace.template.json",
+          ):
+              p = Path(rel)
+              assert p.is_file(), f"Missing {rel}"
+              json.loads(p.read_text(encoding="utf-8"))
+          print("All manifests valid JSON.")
+
+      - name: Run agy-harness regression tests
+        run: python plugins/agy-harness/tests/test_harness.py
+
+      - name: Run redline & behavioral micro-evals
+        run: python plugins/agy-harness/tests/redline_evals.py --bench
+
+      - name: Run context-mode hook tests
+        run: python plugins/context-mode/tests/test_context_mode_hook.py
+
+      - name: Run skill-guard test suite
+        run: python plugins/skill-guard/tests/test_skill_guard.py
+
+      - name: Run Unhobbling prompt-debt audit
+        run: python plugins/agy-harness/scripts/harness_audit.py --workspace .
+
+      - name: Dogfood security scan with skill-guard on SVG assets & knowledge docs
+        shell: python
+        run: |
+          import subprocess, sys
+          if hasattr(sys.stdout, "reconfigure"):
+              sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+          for target in (
+              "plugins/agy-harness/assets",
+              "plugins/skill-guard/assets",
+              "plugins/context-mode/assets",
+              "plugins/agy-harness/knowledge",
+          ):
+              proc = subprocess.run(
+                  [sys.executable, "plugins/skill-guard/scripts/skill_guard.py", "scan", target],
+                  capture_output=True, text=True, encoding="utf-8", errors="replace",
+              )
+              print(f"=== skill-guard scan {target} (exit={proc.returncode}) ===")
+              print(proc.stdout[-600:])
+              if proc.returncode != 0:
+                  raise SystemExit(f"Unexpected non-SAFE verdict in {target} (exit={proc.returncode})")
+
+      - name: Test deterministic release packager
+        run: python scripts/package_release.py --version 3.6.0 --repo-url https://github.com/OWNER/agy-harness-kit
+
+      - name: Test install.sh lifecycle in isolated HOME (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          SANDBOX_HOME="$(mktemp -d)"
+          trap 'rm -rf "$SANDBOX_HOME"' EXIT
+          HOME="$SANDBOX_HOME" bash ./install.sh --skip-npm --skip-doctor
+          test -f "$SANDBOX_HOME/.gemini/config/plugins/agy-harness/plugin.json"
+          test -f "$SANDBOX_HOME/.gemini/config/plugins/skill-guard/plugin.json"
+          test -f "$SANDBOX_HOME/.gemini/config/plugins/context-mode/plugin.json"
+          HOME="$SANDBOX_HOME" bash ./install.sh --upgrade --lang zh-HK --skip-npm --skip-doctor
+          grep -q '"zh-HK"' "$SANDBOX_HOME/.gemini/config/agy-harness.json"
+          HOME="$SANDBOX_HOME" bash ./install.sh --rollback
+          HOME="$SANDBOX_HOME" bash ./install.sh --uninstall
+          test ! -d "$SANDBOX_HOME/.gemini/config/plugins/agy-harness"
+          test -f "$SANDBOX_HOME/.gemini/config/agy-harness.json"
+
+      - name: Verify install.ps1 ASCII, syntax & lifecycle in isolated sandbox (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $bytes = [System.IO.File]::ReadAllBytes("install.ps1")
+          if ($bytes | Where-Object { $_ -gt 127 }) {
+            throw "install.ps1 contains non-ASCII bytes (breaks PowerShell 5.1)"
+          }
+          $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path "install.ps1"), [ref]$null, [ref]$errors)
+          if ($errors.Count -gt 0) {
+            throw "PowerShell syntax error: $($errors -join '; ')"
+          }
+          $sandbox = Join-Path ([System.IO.Path]::GetTempPath()) ("agy-ps-test-" + [guid]::NewGuid().ToString("N"))
+          $pdir = Join-Path $sandbox ".gemini\config\plugins"
+          $cfg = Join-Path $sandbox ".gemini\config\agy-harness.json"
+          try {
+            & .\install.ps1 -PluginsDir $pdir -SkipNpm -SkipDoctor
+            if (-not (Test-Path (Join-Path $pdir "agy-harness\plugin.json"))) { throw "agy-harness not installed" }
+            if (-not (Test-Path (Join-Path $pdir "skill-guard\plugin.json"))) { throw "skill-guard not installed" }
+            if (-not (Test-Path (Join-Path $pdir "context-mode\plugin.json"))) { throw "context-mode not installed" }
+            & .\install.ps1 -PluginsDir $pdir -Upgrade -Lang zh-HK -SkipNpm -SkipDoctor
+            if ((Get-Content $cfg -Raw) -notmatch '"zh-HK"') { throw "zh-HK language config not written" }
+            & .\install.ps1 -PluginsDir $pdir -Rollback
+            & .\install.ps1 -PluginsDir $pdir -Uninstall
+            if (Test-Path (Join-Path $pdir "agy-harness")) { throw "agy-harness not uninstalled" }
+            if (-not (Test-Path $cfg)) { throw "user config was not preserved on uninstall" }
+            Write-Host "install.ps1 ASCII, syntax & full lifecycle checks passed."
+          } finally {
+            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $sandbox
+          }
