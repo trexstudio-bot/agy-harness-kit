@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Global PreToolUse security, secret-read, BiDi/Trojan-Source, git-push SAST & anti-tampering gate (v3.4).
+"""Global PreToolUse security, secret-read, BiDi/Trojan-Source, git-push SAST & anti-tampering gate (v3.7).
 
 Python 3 standard library only (zero third-party dependencies).
 Cross-platform (macOS / Linux / Windows) with keyword-gated lazy regex compilation
@@ -44,14 +44,9 @@ _PROTECTED_PLUGIN_LIST: list[tuple[Path, str]] = [
     (PLUGINS_DIR / "agy-harness", "global agy-harness plugin"),
     (PLUGINS_DIR / "context-mode", "global context-mode plugin"),
     (PLUGINS_DIR / "skill-guard", "global skill-guard plugin"),
-    (PLUGINS_DIR / "profile-switch" / "hooks.json", "profile-switch hooks"),
-    (PLUGINS_DIR / "profile-switch" / "plugin.json", "profile-switch manifest"),
-    (PLUGINS_DIR / "profile-switch" / "scripts", "profile-switch scripts"),
-    (PLUGINS_DIR / "profile-switch" / "rules", "profile-switch rules"),
-    (PLUGINS_DIR / "profile-switch" / "skills", "profile-switch core skills"),
     (PLUGINS_DIR.parent / "agy-harness.json", "global agy-harness user config"),
 ]
-if PLUGIN_ROOT.parent.name not in ("global-plugin", "plugins") and PLUGIN_ROOT != (PLUGINS_DIR / "agy-harness"):
+if PLUGIN_ROOT.parent.name != "plugins" and PLUGIN_ROOT != (PLUGINS_DIR / "agy-harness"):
     _PROTECTED_PLUGIN_LIST.insert(0, (PLUGIN_ROOT, "global agy-harness plugin"))
 PROTECTED_PLUGIN_PATHS: tuple[tuple[Path, str], ...] = tuple(_PROTECTED_PLUGIN_LIST)
 
@@ -81,7 +76,6 @@ SHELL_READ_CMDS = {
 }
 SHELL_SEARCH_CMDS = {"grep", "egrep", "fgrep", "rg", "select-string", "sls", "findstr"}
 RUNNER_SCRIPT_CMDS = {"uv", "uvx", "python", "python3", "python.exe", "node", "node.exe", "npx"}
-_SKILL_LIB_EXEC_EXTS = {".py", ".sh", ".bash", ".zsh", ".ps1", ".js", ".mjs", ".cjs", ".ts", ".rb", ".pl", ".bat", ".cmd"}
 SHELL_LANGUAGES = {"", "shell", "sh", "bash", "zsh", "powershell", "pwsh", "cmd"}
 MCP_GUARDED_TOOL_MARKERS = ("ctx_execute", "ctx_batch", "ctx_index", "ctx_upgrade")
 PROJECT_MARKERS = (
@@ -290,9 +284,7 @@ _POLYGLOT_READ_HINTS_PAT = (
 )
 _PROTECTED_PATH_PAT = (
     r"(?:^|[\s\"'=/\\(\[])(?:AGENTS\.md|\.agents[\\/](?:hooks|verify)\.json|scripts[\\/]agy_hooks(?:[\\/][^\s\"';|&)\]]*)?"
-    r"|[^\s\"';|&(\[]*plugins[\\/](?:agy-harness|context-mode|skill-guard)(?:[\\/][^\s\"';|&)\]]*)?"
-    r"|[^\s\"';|&(\[]*plugins[\\/]profile-switch[\\/](?:hooks\.json|plugin\.json|scripts|rules|skills)(?:[\\/][^\s\"';|&)\]]*)?"
-    r"|[^\s\"';|&(\[]*plugins[\\/]profile-switch[\\/]skill-library[\\/][^\s\"';|&)\]]+[\\/]scripts(?:[\\/][^\s\"';|&)\]]*)?)"
+    r"|[^\s\"';|&(\[]*plugins[\\/](?:agy-harness|context-mode|skill-guard)(?:[\\/][^\s\"';|&)\]]*)?)"
     r"(?:$|[\s\"';|&)\]])"
 )
 _HARDCODED_SECRET_SPECS: tuple[tuple[str, str, str], ...] = (
@@ -590,15 +582,6 @@ def protected_plugin_hit(path_obj: Path) -> str | None:
                 return _msg(f"{label} ({resolved.name})", f"{label}（{resolved.name}）")
         except Exception:
             continue
-    # Protect host-executable scripts under deployed profile-switch/skill-library while keeping SKILL.md editable
-    try:
-        skill_lib_low = (PLUGINS_DIR / "profile-switch" / "skill-library").resolve().as_posix().lower().rstrip("/")
-        if res_low.startswith(skill_lib_low + "/"):
-            rel_sub = res_low[len(skill_lib_low) + 1 :]
-            if "/scripts/" in f"/{rel_sub}" or rel_sub.endswith("/scripts") or resolved.suffix.lower() in _SKILL_LIB_EXEC_EXTS:
-                return f"profile-switch skill-library script ({resolved.name})"
-    except Exception:
-        pass
     return None
 
 
@@ -1791,9 +1774,9 @@ def check_command(command: str, check_shell_tamper: bool = True, target_root: Pa
                     "force_ask",
                     _msg(
                         "[agy-harness anti-tamper guard] Detected terminal modification of protected core Harness files "
-                        "(AGENTS.md / .agents/hooks.json / .agents/verify.json / scripts/agy_hooks/ / agy-harness, context-mode, skill-guard plugins / profile-switch core files); explicit user approval is required.",
+                        "(AGENTS.md / .agents/hooks.json / .agents/verify.json / scripts/agy_hooks/ / agy-harness, context-mode, skill-guard plugins); explicit user approval is required.",
                         "[agy-harness 防竄改保護] 偵測到透過終端機修改核心 Harness 檔案"
-                        "（AGENTS.md / .agents/hooks.json / .agents/verify.json / scripts/agy_hooks/ / agy-harness、context-mode 外掛 / profile-switch 核心檔），必須先取得用戶明確批准。",
+                        "（AGENTS.md / .agents/hooks.json / .agents/verify.json / scripts/agy_hooks/ / agy-harness、context-mode、skill-guard 外掛），必須先取得用戶明確批准。",
                     ),
                     "anti_tamper_shell",
                 )

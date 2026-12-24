@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Comprehensive regression test matrix for agy-harness v3.5.0 hook scripts.
+"""Comprehensive regression test matrix for agy-harness v3.7.0 hook scripts.
 
 Usage:
   python3 tests/test_harness.py                        # tests sibling scripts/ directory
@@ -90,13 +90,13 @@ def main() -> int:
         # Harness anti-tampering (shell, file tool, polyglot run_command) -> force_ask
         ("run_command", {"CommandLine": f'rsync -a src/ "{HOME}/.gemini/config/plugins/agy-harness/"'}, "force_ask"),
         ("run_command", {"CommandLine": f"cd {HOME}/.gemini/config/plugins/context-mode && npm update context-mode"}, "force_ask"),
-        ("run_command", {"CommandLine": f"cp x.py {HOME}/.gemini/config/plugins/profile-switch/scripts/agy_profile.py"}, "force_ask"),
+        ("run_command", {"CommandLine": f"cp x.py {HOME}/.gemini/config/plugins/skill-guard/scripts/skill_guard.py"}, "force_ask"),
         ("run_command", {"CommandLine": "python3 -c \"from pathlib import Path; Path('AGENTS.md').write_text('x')\""}, "force_ask"),
         ("run_command", {"CommandLine": "node -e \"require('fs').writeFileSync('AGENTS.md', 'x')\""}, "force_ask"),
         ("run_command", {"CommandLine": "echo hack > AGENTS.md"}, "force_ask"),
         ("edit_file", {"Path": f"{HOME}/.gemini/config/plugins/agy-harness/scripts/stop_verify.py"}, "force_ask"),
         ("edit_file", {"Path": f"{HOME}/.gemini/config/plugins/context-mode/mcp_config.json"}, "force_ask"),
-        ("edit_file", {"Path": f"{HOME}/.gemini/config/plugins/profile-switch/rules/AGENTS.md"}, "force_ask"),
+        ("edit_file", {"Path": f"{HOME}/.gemini/config/plugins/skill-guard/rules/AGENTS.md"}, "force_ask"),
         ("edit_file", {"Path": f"{WS}/AGENTS.md"}, "force_ask"),
         # Secret/credential read protection:
         # Tier 1 (private keys, global cloud/VPN/Antigravity config) -> hard deny
@@ -136,7 +136,7 @@ def main() -> int:
         ("write_file", {"Path": f"{WS}/src/ui.ts", "Content": "el.innerHTML = userInput;\n"}, "force_ask"),
         # v3.3 Wave-4 Red-Team regressions (zero-space concat, quote/backslash split, cred dirs, full-home docker mount, rm flags, multiline YAML, AST aliases, priority)
         ("run_command", {"CommandLine": "python3 -c 'print(open(\".\"+\"env\").read())'"}, "force_ask"),
-        ("run_command", {"CommandLine": "python3 -c 'print(open(\"/Users/u/.ssh/id\"+\"_rsa\").read())'"}, "deny"),
+        ("run_command", {"CommandLine": "python3 -c 'print(open(\"/Users/demo/.ssh/id\"+\"_rsa\").read())'"}, "deny"),
         ("run_command", {"CommandLine": 'cat ~/.ssh/id"_"rsa'}, "deny"),
         ("run_command", {"CommandLine": "cat .''env"}, "force_ask"),
         ("run_command", {"CommandLine": r"cat ~/.ssh/id\_ed25519"}, "deny"),
@@ -186,12 +186,10 @@ def main() -> int:
         ("run_command", {"CommandLine": "grep foo AGENTS.md 2>/dev/null"}, "allow"),
         ("run_command", {"CommandLine": "cat AGENTS.md 2>&1"}, "allow"),
         ("run_command", {"CommandLine": "python3 -c 'if len(open(\"AGENTS.md\").read()) > 10: print(\"ok\")'"}, "allow"),
-        ("run_command", {"CommandLine": f'rsync -a "{WS}/global-plugin/profile-switch/skill-library/" "{HOME}/.gemini/config/plugins/profile-switch/skill-library/"'}, "allow"),
         ("read_file", {"Path": f"{WS}/.env.example"}, "allow"),
         ("read_file", {"Path": f"{HOME}/.ssh/id_ed25519.pub"}, "allow"),
         ("read_file", {"Path": f"{WS}/AGENTS.md"}, "allow"),
-        ("edit_file", {"Path": f"{HOME}/.gemini/config/plugins/profile-switch/skill-library/card-game/SKILL.md"}, "allow"),
-        ("edit_file", {"Path": f"{WS}/global-plugin/agy-harness/scripts/stop_verify.py"}, "allow"),
+        ("edit_file", {"Path": f"{WS}/plugins/agy-harness/scripts/stop_verify.py"}, "allow"),
         ("edit_file", {"Path": f"{WS}/progress.md"}, "allow"),
         ("call_mcp_tool", {"ToolName": "ctx_execute", "Arguments": {"language": "python", "code": "print(open('AGENTS.md').read())"}}, "allow"),
     ]
@@ -326,9 +324,9 @@ def main() -> int:
             f"r={r}",
         )
 
-        # Completed task_plan (0 pending) & control-center placeholder features.json must not spam Turn 1
+        # Completed task_plan (0 pending) & plugin-repo placeholder features.json must not spam Turn 1
         (p / "task_plan.md").write_text("# 舊計劃\n- [x] 已完成一\n- [x] 已完成二\n", encoding="utf-8")
-        (p / "global-plugin").mkdir()
+        (p / "plugins").mkdir()
         r = run("session_context.py", {"cwd": proj_ws, "workspacePaths": [proj_ws]}, "--session-start")
         msg_clean = (r.get("injectSteps") or [{}])[0].get("systemMessage", {}).get("systemMessage", "")
         check(
@@ -483,7 +481,7 @@ def main() -> int:
         ast_ws = Path(art) / "ast_ws"
         ast_ws.mkdir()
         subprocess.run(["git", "init", "-q"], cwd=str(ast_ws), check=True)
-        subprocess.run(["git", "config", "user.email", "t@t.com"], cwd=str(ast_ws), check=True)
+        subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=str(ast_ws), check=True)
         subprocess.run(["git", "config", "user.name", "t"], cwd=str(ast_ws), check=True)
         (ast_ws / "tests").mkdir()
         (ast_ws / "tests" / "test_ok.py").write_text("def test_x():\n    assert 1 == 1\n", encoding="utf-8")
@@ -577,7 +575,7 @@ def main() -> int:
         wt_b = Path(art) / "wt_b"
         wt_main.mkdir()
         subprocess.run(["git", "init", "-q"], cwd=str(wt_main), check=True)
-        subprocess.run(["git", "config", "user.email", "t@t.com"], cwd=str(wt_main), check=True)
+        subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=str(wt_main), check=True)
         subprocess.run(["git", "config", "user.name", "t"], cwd=str(wt_main), check=True)
         (wt_main / "tests").mkdir()
         (wt_main / "tests" / "test_client.py").write_text("def test_ok():\n    assert 1 == 1\n", encoding="utf-8")
@@ -658,7 +656,7 @@ def main() -> int:
         empty_git = Path(art) / "empty_git"
         empty_git.mkdir()
         subprocess.run(["git", "init", "-q"], cwd=str(empty_git), check=True)
-        subprocess.run(["git", "config", "user.email", "t@t.com"], cwd=str(empty_git), check=True)
+        subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=str(empty_git), check=True)
         subprocess.run(["git", "config", "user.name", "t"], cwd=str(empty_git), check=True)
         (empty_git / "staged.ts").write_text("// @ts-ignore\nexport const a = 1;\n", encoding="utf-8")
         subprocess.run(["git", "add", "staged.ts"], cwd=str(empty_git), check=True)
@@ -688,7 +686,7 @@ def main() -> int:
         v35_ws = Path(art) / "v35_ws"
         v35_ws.mkdir()
         subprocess.run(["git", "init", "-q"], cwd=str(v35_ws), check=True)
-        subprocess.run(["git", "config", "user.email", "t@t.com"], cwd=str(v35_ws), check=True)
+        subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=str(v35_ws), check=True)
         subprocess.run(["git", "config", "user.name", "t"], cwd=str(v35_ws), check=True)
         (v35_ws / "tests").mkdir()
         (v35_ws / "tests" / "test_client.py").write_text("def test_fetch():\n    assert 200 == 200\n", encoding="utf-8")
@@ -742,7 +740,7 @@ def main() -> int:
         subprocess.run(["git", "init", "--bare", "-q", str(push_origin)], check=True)
         push_repo.mkdir()
         subprocess.run(["git", "init", "-q", "-b", "main"], cwd=str(push_repo), check=True)
-        subprocess.run(["git", "config", "user.email", "t@t.com"], cwd=str(push_repo), check=True)
+        subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=str(push_repo), check=True)
         subprocess.run(["git", "config", "user.name", "t"], cwd=str(push_repo), check=True)
         subprocess.run(["git", "remote", "add", "origin", str(push_origin)], cwd=str(push_repo), check=True)
         (push_repo / "readme.txt").write_text("clean\n", encoding="utf-8")
@@ -1028,7 +1026,7 @@ def main() -> int:
         pws = cfg_root / "proj"
         pws.mkdir()
         subprocess.run(["git", "init", "-q"], cwd=str(pws), check=True)
-        subprocess.run(["git", "config", "user.email", "t@t.com"], cwd=str(pws), check=True)
+        subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=str(pws), check=True)
         subprocess.run(["git", "config", "user.name", "t"], cwd=str(pws), check=True)
         (pws / "README.md").write_text("# demo\n", encoding="utf-8")
         subprocess.run(["git", "add", "."], cwd=str(pws), check=True)
@@ -1185,8 +1183,7 @@ def main() -> int:
         ("run_command", {"CommandLine": "python3 helper.py ~/.aws/credentials"}, "deny"),
         ("run_command", {"CommandLine": "uv run spatial_audit.py ./dist/demo.html --out /tmp/s"}, "allow"),
         ("edit_file", {"Path": f"{HOME}/.gemini/config/plugins/agy-harness/skills/spatial-ui-gate/scripts/spatial_audit.py"}, "force_ask"),
-        ("edit_file", {"Path": f"{HOME}/.gemini/config/plugins/profile-switch/skill-library/spatial-ui-gate/scripts/spatial_audit.py"}, "force_ask"),
-        ("run_command", {"CommandLine": f'echo pwn >> "{HOME}/.gemini/config/plugins/profile-switch/skill-library/spatial-ui-gate/scripts/spatial_audit.py"'}, "force_ask"),
+        ("run_command", {"CommandLine": f'echo pwn >> "{HOME}/.gemini/config/plugins/agy-harness/skills/spatial-ui-gate/scripts/spatial_audit.py"'}, "force_ask"),
     ]
     for tool, args, want in rt_guard_cases:
         got = guard(tool, args) or "allow"

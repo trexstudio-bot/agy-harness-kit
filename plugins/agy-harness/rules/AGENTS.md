@@ -1,4 +1,4 @@
-# AGY Agent Harness — Global Engineering Principles (v3.6)
+# AGY Agent Harness — Global Engineering Principles (v3.7)
 
 - **Proactive blind-spot gate (`critical-architect`)**: For open-ended/ambiguous greenfield, architecture, or strategy requests (or explicit cues like standalone `??`, `think`, `crit`, `roast`, `audit`, `what am I missing`), load `critical-architect` first before executing; skip silently for clear small edits, concrete bug fixes, simple lookups, or `just do it` / `skip`.
 - **Inspect before editing (zero multi-file drift)**: Before changing cross-file interfaces, function signatures, or shared state, inspect all callers, types, and tests in parallel via `read_file` / `rg` instead of guessing line numbers.

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Unified health & integrity watchdog for agy-harness v3.5.0.
+"""Unified health & integrity watchdog for agy-harness v3.7.0.
 
 Checks in one fast deterministic pass:
-1. Deploy parity between workspace global-plugin/<name>/ and ~/.gemini/config/plugins/<name>/
+1. Deploy parity between workspace plugins/<name>/ and ~/.gemini/config/plugins/<name>/
 2. JSON & Python syntax validity across agy-harness scripts & manifests
 3. Full regression test suite (`tests/test_harness.py`)
 4. Cross-project FTS5 knowledge base readiness (`kb_search.py stats`)
@@ -96,10 +96,8 @@ def compare_trees(src: Path, dst: Path, root_ignore: set[str] | None = None) -> 
 
 
 def _find_plugin_source_dir(workspace: Path) -> Path | None:
-    for cand in (workspace / "plugins", workspace / "global-plugin"):
-        if cand.is_dir():
-            return cand
-    return None
+    cand = workspace / "plugins"
+    return cand if cand.is_dir() else None
 
 
 def discover_parity_plugins(workspace: Path) -> list[str]:
@@ -117,7 +115,7 @@ def check_parity(workspace: Path, plugins_dir: Path | None = None) -> tuple[bool
     target_plugins_dir = plugins_dir if plugins_dir is not None else resolve_plugins_dir()
     gp = _find_plugin_source_dir(workspace)
     if gp is None:
-        return True, "skip (workspace has no plugins/ or global-plugin/)"
+        return True, "skip (workspace has no plugins/)"
     issues: list[str] = []
     checked = 0
     for name in discover_parity_plugins(workspace):
@@ -141,7 +139,7 @@ def check_syntax(plugins_dir: Path | None = None) -> tuple[bool, str]:
     target_plugins_dir = plugins_dir if plugins_dir is not None else resolve_plugins_dir()
     errors: list[str] = []
     checked_roots = [PLUGIN_ROOT]
-    for sibling in ("context-mode", "skill-guard", "profile-switch"):
+    for sibling in ("context-mode", "skill-guard"):
         for base in (PLUGIN_ROOT.parent, target_plugins_dir):
             cand = base / sibling
             if cand.is_dir() and cand.resolve() not in {r.resolve() for r in checked_roots}:
@@ -149,7 +147,7 @@ def check_syntax(plugins_dir: Path | None = None) -> tuple[bool, str]:
                 break
 
     for root in checked_roots:
-        for rel in ("plugin.json", "hooks.json", "mcp_config.json", "scripts/profiles.json"):
+        for rel in ("plugin.json", "hooks.json", "mcp_config.json"):
             jf = root / rel
             if jf.is_file():
                 try:
@@ -444,7 +442,7 @@ def check_version_drift() -> tuple[bool, str]:
     return True, f"v{ver} aligned"
 
 
-MANAGED_FIX_PLUGINS = ("agy-harness", "context-mode", "skill-guard", "profile-switch")
+MANAGED_FIX_PLUGINS = ("agy-harness", "context-mode", "skill-guard")
 
 
 def apply_fixes(workspace: Path, plugins_dir: Path) -> list[dict[str, Any]]:

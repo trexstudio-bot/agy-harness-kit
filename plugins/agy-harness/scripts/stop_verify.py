@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Global workspace-aware Stop & PostToolUse verification gate for agy-harness (v3.5).
+"""Global workspace-aware Stop & PostToolUse verification gate for agy-harness (v3.7).
 
 Python 3 standard library only (zero third-party dependencies).
 Designed for global plugin use:
@@ -66,11 +66,10 @@ HARNESS_FILE_MARKERS = (
     "features.json",
     "plugin.json",
     "mcp_config.json",
-    "profiles.json",
     "agy_hooks",
     "agy-harness",
     "context-mode",
-    "profile-switch",
+    "skill-guard",
 )
 TRUSTED_VERIFY_REGISTRY = Path.home() / ".gemini" / "config" / "trusted_verify.json"
 PLUGINS_DIR = (Path.home() / ".gemini" / "config" / "plugins").resolve()
@@ -422,10 +421,8 @@ def check_json_files(repo_root: Path) -> list[str]:
         repo_root / ".agents" / "skills.json",
         repo_root / "features.json",
     ]
-    for base_name in ("plugins", "global-plugin"):
-        base = repo_root / base_name
-        if not base.is_dir():
-            continue
+    base = repo_root / "plugins"
+    if base.is_dir():
         targets.extend([
             base / "agy-harness" / "hooks.json",
             base / "agy-harness" / "plugin.json",
@@ -433,9 +430,6 @@ def check_json_files(repo_root: Path) -> list[str]:
             base / "context-mode" / "plugin.json",
             base / "context-mode" / "mcp_config.json",
             base / "skill-guard" / "plugin.json",
-            base / "profile-switch" / "hooks.json",
-            base / "profile-switch" / "plugin.json",
-            base / "profile-switch" / "scripts" / "profiles.json",
         ])
     for path in targets:
         if not path.is_file():
@@ -453,15 +447,12 @@ def check_hook_scripts(repo_root: Path) -> list[str]:
 
     failures: list[str] = []
     script_dirs = [repo_root / "scripts" / "agy_hooks"]
-    for base_name in ("plugins", "global-plugin"):
-        base = repo_root / base_name
-        if not base.is_dir():
-            continue
+    base = repo_root / "plugins"
+    if base.is_dir():
         script_dirs.extend([
             base / "agy-harness" / "scripts",
             base / "context-mode" / "scripts",
             base / "skill-guard" / "scripts",
-            base / "profile-switch" / "scripts",
         ])
     for hooks_dir in script_dirs:
         if not hooks_dir.is_dir():
@@ -472,18 +463,15 @@ def check_hook_scripts(repo_root: Path) -> list[str]:
             except py_compile.PyCompileError as exc:
                 rel = py_file.relative_to(repo_root).as_posix()
                 failures.append(f"Python syntax error ({rel}): {exc.msg}")
-    for base_name in ("plugins", "global-plugin"):
-        base = repo_root / base_name
-        if not base.is_dir():
-            continue
-        for skill_root in (base / "agy-harness" / "skills", base / "profile-switch" / "skill-library"):
-            if skill_root.is_dir():
-                for py_file in sorted(skill_root.glob("*/scripts/*.py")):
-                    try:
-                        py_compile.compile(str(py_file), doraise=True)
-                    except py_compile.PyCompileError as exc:
-                        rel = py_file.relative_to(repo_root).as_posix()
-                        failures.append(f"Python syntax error ({rel}): {exc.msg}")
+    if base.is_dir():
+        skill_root = base / "agy-harness" / "skills"
+        if skill_root.is_dir():
+            for py_file in sorted(skill_root.glob("*/scripts/*.py")):
+                try:
+                    py_compile.compile(str(py_file), doraise=True)
+                except py_compile.PyCompileError as exc:
+                    rel = py_file.relative_to(repo_root).as_posix()
+                    failures.append(f"Python syntax error ({rel}): {exc.msg}")
     return failures
 
 

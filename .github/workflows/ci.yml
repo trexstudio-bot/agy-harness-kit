@@ -89,7 +89,7 @@ jobs:
                   raise SystemExit(f"Unexpected non-SAFE verdict in {target} (exit={proc.returncode})")
 
       - name: Test deterministic release packager
-        run: python scripts/package_release.py --version 3.6.0 --repo-url https://github.com/OWNER/agy-harness-kit
+        run: python scripts/package_release.py --version 3.7.0 --repo-url https://github.com/OWNER/agy-harness-kit
 
       - name: Test install.sh lifecycle in isolated HOME (Unix)
         if: runner.os != 'Windows'

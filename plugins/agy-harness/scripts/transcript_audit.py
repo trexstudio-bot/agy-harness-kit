@@ -278,7 +278,7 @@ def aggregate_reports(
         )
     if cache_denom > 0 and cache_hit_pct < 70.0:
         proposals.append(
-            f"**Prompt Cache 命中率偏低（{cache_hit_pct}%）**：檢查有冇頻繁開關外掛或過長對話引致快取失效，並保持 `minimal` profile。"
+            f"**Prompt Cache 命中率偏低（{cache_hit_pct}%）**：檢查有冇頻繁開關外掛或過長對話引致快取失效，並保持常駐規則精簡。"
         )
     if not proposals:
         proposals.append("本週期未發現顯著重複摩擦點，現有 Harness 防線與 Token 衛生健康良好。")

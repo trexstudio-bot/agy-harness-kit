@@ -59,4 +59,4 @@ Always relay **Capabilities**, **External Domains**, `commit_sha` / `tree_sha256
 
 ### 5. Post-Approval Isolation
 - Never silently install third-party `hooks.json`, `mcp_config.json`, `.envrc`, `.vscode/tasks.json`, or always-on `rules/*`.
-- Run newly approved scripts inside Docker / `gVisor` sandbox first (`docker-compose.sandbox.yml` or `sandbox-run.sh`), never directly on host with credentials mounted.
+- Run newly approved scripts inside Docker / `gVisor` sandbox first (`docker-compose.sandbox.yml` or a `gVisor` / `runsc` container), never directly on host with credentials mounted.

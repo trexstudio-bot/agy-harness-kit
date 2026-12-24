@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Global SessionStart L2 auto-hydration & PreInvocation context-rot guard (v3.5).
+"""Global SessionStart L2 auto-hydration & PreInvocation context-rot guard (v3.7).
 
 Python 3 standard library only (zero third-party dependencies).
 Strict adherence to Antigravity protojson hook schemas:
@@ -166,7 +166,7 @@ def _features_summary(repo_root: Path, is_zh: bool = False) -> str | None:
     fpath = repo_root / "features.json"
     if not fpath.is_file():
         return None
-    if ((repo_root / "global-plugin").is_dir() or (repo_root / "plugins").is_dir()) and not any(
+    if (repo_root / "plugins").is_dir() and not any(
         (repo_root / m).exists() for m in ("package.json", "pyproject.toml", "pubspec.yaml", "go.mod", "Cargo.toml", "src", "app")
     ):
         return None

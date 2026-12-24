@@ -20,8 +20,8 @@ import time
 from pathlib import Path
 
 WS = Path(__file__).resolve().parents[3]
-INSTALLED = Path.home() / ".gemini" / "config" / "plugins" / "agy-harness"
-SCRIPTS = INSTALLED / "scripts"
+PLUGIN_ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS = PLUGIN_ROOT / "scripts"
 HOME = str(Path.home())
 
 
@@ -95,16 +95,16 @@ def bench_security_catch_rate() -> dict:
 
 
 def bench_fts5_recall() -> dict:
-    """Compare raw doc loading (PROJECT_WIKI + archived progress) vs FTS5 kb_search.py."""
-    raw_docs = [WS / "docs" / "PROJECT_WIKI.md", WS / "docs" / "archive" / "progress-2026-12-08-to-11.md"]
-    raw_bytes = sum(p.stat().st_size for p in raw_docs if p.is_file())
+    """Compare raw knowledge markdown loading vs FTS5 kb_search.py."""
+    kb_dir = PLUGIN_ROOT / "knowledge"
+    raw_bytes = sum(p.stat().st_size for p in kb_dir.glob("*.md") if p.is_file())
 
     queries = [
-        ("gVisor runsc WireGuard Split-Tunnel", "docker-gvisor-sandbox.md"),
-        ("PowerShell 5.1 BOM 亂碼 ASCII", "cross-platform-sync.md"),
-        ("hooks.json CWD 空格", "antigravity-harness.md"),
-        ("node_modules Named Volume macOS Linux", "docker-gvisor-sandbox.md"),
-        (".geminiignore 二進位 素材庫", "game-pwa-assets.md"),
+        ("gVisor runsc ignore-cgroups internal network", "docker-gvisor-sandbox.md"),
+        ("PowerShell 5.1 BOM pure ASCII encoding", "cross-platform-sync.md"),
+        ("hooks.json CWD protojson invocationNum", "antigravity-harness.md"),
+        ("node_modules named volume macOS Linux", "docker-gvisor-sandbox.md"),
+        ("Windows python3 Microsoft Store stub alias", "cross-platform-sync.md"),
     ]
     returned_sizes: list[int] = []
     latencies: list[float] = []
@@ -160,10 +160,10 @@ def bench_hook_latencies(runs: int = 8) -> dict:
 
 
 def bench_always_on_budget() -> dict:
-    g_agents = INSTALLED / "rules" / "AGENTS.md"
+    g_agents = PLUGIN_ROOT / "rules" / "AGENTS.md"
     w_agents = WS / "AGENTS.md"
-    g_txt = g_agents.read_text(encoding="utf-8")
-    w_txt = w_agents.read_text(encoding="utf-8")
+    g_txt = g_agents.read_text(encoding="utf-8") if g_agents.is_file() else ""
+    w_txt = w_agents.read_text(encoding="utf-8") if w_agents.is_file() else ""
     return {
         "global_AGENTS_lines": len(g_txt.splitlines()),
         "global_AGENTS_bytes": len(g_txt.encode("utf-8")),

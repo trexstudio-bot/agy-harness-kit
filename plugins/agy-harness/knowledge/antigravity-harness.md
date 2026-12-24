@@ -18,7 +18,7 @@
 - Destructive Node guards must match both `fs.rmSync` and `require('fs').rmSync` / `require('node:fs').rmSync`.
 
 ## Protecting Installed Plugins While Allowing Local Source Development
-- `pre_tool_guard.py` locks `~/.gemini/config/plugins/agy-harness` and `~/.gemini/config/agy-harness.json` against silent agent tampering, while permitting normal editing and testing inside a checked-out source directory (`plugins/agy-harness/` or `global-plugin/agy-harness/`).
+- `pre_tool_guard.py` locks `~/.gemini/config/plugins/agy-harness` and `~/.gemini/config/agy-harness.json` against silent agent tampering, while permitting normal editing and testing inside a checked-out source directory (`plugins/agy-harness/`).
 - After source changes, upgrade via `install.sh --upgrade` (or `install.ps1 -Upgrade`) and verify parity with `harness_doctor.py`.
 
 ## Sandbox Permission Denials & `context-mode` Routing

@@ -15,6 +15,10 @@ This project adheres to [Semantic Versioning](https://semver.org/).
   - `harness_doctor.py --fix` rebuilds the FTS5 KB index (removing stale `.sqlite`/`.db` files), runs `npm ci` for installed `context-mode` when `node_modules` is missing, and repairs missing executable permissions on managed plugin scripts.
   - Wrapped `pre_tool_guard.py`, `stop_verify.py`, and `session_context.py` entrypoints to record unhandled exceptions in a sanitized local crash counter (`~/.gemini/config/agy-harness-crashes.json`, exception class name only) so the next `SessionStart` surfaces a concise one-line alert and clears the counter.
 
+### Cleaned & Synced
+- Removed residual non-kit local workspace and plugin references so `agy-harness-kit` is 100% self-contained and generic.
+- Synced `v3.7.0` release references across `marketplace.template.json`, `scripts/package_release.py`, `install.sh`, `.github/workflows/{ci,release}.yml`, and always-on rule headers.
+
 ## [3.6.1] - 2026-12-25
 
 ### Fixed & Hardened
