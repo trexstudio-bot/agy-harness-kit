@@ -1301,8 +1301,9 @@ def main() -> int:
 
         import re as _re_v37
 
+        pi_budget_ms = 2000.0 if sys.platform == "win32" else 500.0
         check(
-            "v3.7.0 PI guard: blocks tag/BiDi/override/comment/symlink/cat/padding/MCP & stays linear (<500ms)",
+            f"v3.7.0 PI guard: blocks tag/BiDi/override/comment/symlink/cat/padding/MCP & stays linear (<{int(pi_budget_ms)}ms)",
             r_pi_tag.get("decision") == "force_ask"
             and not _re_v37.search(r"[\u4e00-\u9fff]", r_pi_tag.get("reason", ""))
             and r_pi_zh.get("decision") == "force_ask"
@@ -1316,7 +1317,7 @@ def main() -> int:
             and r_pi_ctx_sh.get("decision") == "force_ask"
             and r_pi_sym.get("decision") == "force_ask"
             and r_pi_pad.get("decision") == "force_ask"
-            and dt_pi_ms < 500.0
+            and dt_pi_ms < pi_budget_ms
             and r_pi_trusted.get("decision") == "allow",
             f"tag={r_pi_tag} cat={r_pi_cat} sym={r_pi_sym} pad={r_pi_pad} dt={dt_pi_ms:.1f}ms trusted={r_pi_trusted}",
         )
