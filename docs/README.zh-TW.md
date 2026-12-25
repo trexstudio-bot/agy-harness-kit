@@ -1,5 +1,5 @@
 <div align="center">
-  <img alt="AGY Harness Kit — Antigravity 確定性安全護欄、5 層 Skill/MCP 安全掃描與 Context 節流套件" src="./assets/hero.png" width="100%">
+  <img alt="AGY Harness Kit — Antigravity 確定性安全護欄、5 層 Skill/MCP 安全掃描與 Context 節流套件" src="https://cdn.jsdelivr.net/gh/trexstudio-bot/agy-harness-kit@e48698d/docs/assets/hero.png" width="100%">
 
   <p>
     <a href="https://github.com/trexstudio-bot/agy-harness-kit/releases/tag/v3.8.0"><img src="https://img.shields.io/badge/release-v3.8.0-0284C7?style=flat-square" alt="Release v3.8.0"></a>
@@ -61,16 +61,16 @@
 每一輪對話依序經過**5 階段確定性流水線**，而第三方供應鏈掃描與進階技能平時不佔常駐 token，僅在需要時載入：
 
 <p align="center">
-  <img alt="AGY Harness Kit 5 階段生命週期工作流程" src="./assets/workflow.png" width="100%">
+  <img alt="AGY Harness Kit 5 階段生命週期工作流程" src="https://cdn.jsdelivr.net/gh/trexstudio-bot/agy-harness-kit@e48698d/docs/assets/workflow.png" width="100%">
 </p>
 
 | 階段 | Hook / 入口 | 執行內容 | 典型耗時 |
 | :---: | :--- | :--- | :---: |
-| **1** | **`SessionStart`**<br><code>session_context.py</code> | 精簡載入 L2 狀態（`git`、`features.json`、`task_plan.md`、`progress.md`），鎖定 worktree 專屬 `base_sha`；若前次 hook 發生例外，顯示一行提醒。 | `~32 ms` |
-| **2** | **`PreInvocation`**<br><code>session_context.py</code> | 回合中工具迴圈（`invocationNum > 0`）直接回傳 `{}`；僅於 `invocationNum == 0` 計算真實 transcript token（1M 模型 `neon`/`helium`/`carbon`/`hydrogen` 為 `160K` 警示 / `240K` 臨界），`/compact` 後重置。 | `~26 ms` |
-| **3** | **`PreToolUse`**<br><code>pre_tool_guard.py</code><br>（in-process <code>context_mode_hook</code>） | 三個外掛並存時僅啟動**一個 Python 進程**（安裝腳本自動停用重複的 `context-mode` hook，獨立安裝時維持正常）。執行 Tier-1 `DENY`、Tier-2 `FORCE_ASK`、不可信 repo 間接提示詞注入防護，並自動截斷冗長指令。 | `~36 ms` |
+| **1** | **`SessionStart`**<br><code>session_context.py</code> | 精簡載入 L2 狀態（`git`、`features.json`、`task_plan.md`、`progress.md`），鎖定 worktree 專屬 `base_sha`；若前次 hook 發生例外，顯示一行提醒。 | `~32ms` |
+| **2** | **`PreInvocation`**<br><code>session_context.py</code> | 回合中工具迴圈（`invocationNum > 0`）直接回傳 `{}`；僅於 `invocationNum == 0` 計算真實 transcript token（1M 模型 `neon`/`helium`/`carbon`/`hydrogen` 為 `160K` 警示 / `240K` 臨界），`/compact` 後重置。 | `~26ms` |
+| **3** | **`PreToolUse`**<br><code>pre_tool_guard.py</code><br>（in-process <code>context_mode_hook</code>） | 三個外掛並存時僅啟動**一個 Python 進程**（安裝腳本自動停用重複的 `context-mode` hook，獨立安裝時維持正常）。執行 Tier-1 `DENY`、Tier-2 `FORCE_ASK`、不可信 repo 間接提示詞注入防護，並自動截斷冗長指令。 | `~39ms` |
 | **4** | **`Tool / MCP Run`**<br><code>launcher.mjs</code> | 於脫敏子進程啟動 `context-mode`（移除 `*KEY*`、`*SECRET*`、`*TOKEN*`、`AWS_*`、`OCI_*`、`GITHUB_TOKEN`），將大型 log/文件存入 SQLite FTS5。 | `省 ~94%` |
-| **5** | **`PostToolUse → Stop`**<br><code>stop_verify.py</code> | 僅標記當前 worktree 為 dirty，即時檢查 JSON/Python 語法；`Stop` 階段檢查 AST 重複、反作弊 diff（刪測試／新增 `@ts-ignore` 或 `pytest.mark.skip`）及型別檢查（`tsc`、`pyright`、`cargo check`、`go vet`）。 | `~32 ms` |
+| **5** | **`PostToolUse → Stop`**<br><code>stop_verify.py</code> | 僅標記當前 worktree 為 dirty，即時檢查 JSON/Python 語法；`Stop` 階段檢查 AST 重複、反作弊 diff（刪測試／新增 `@ts-ignore` 或 `pytest.mark.skip`）及型別檢查（`tsc`、`pyright`、`cargo check`、`go vet`）。 | `~32ms` |
 
 ---
 
@@ -81,15 +81,15 @@
   <thead>
     <tr>
       <th width="33%" align="center">
-        <img src="./assets/logo-agy-harness.png" width="48" height="48" alt="AGY Agent Harness"><br>
+        <img src="https://cdn.jsdelivr.net/gh/trexstudio-bot/agy-harness-kit@e48698d/docs/assets/logo-agy-harness.png" width="48" height="48" alt="AGY Agent Harness"><br>
         <strong><code>agy-harness</code></strong> <code>v3.8.0</code>
       </th>
       <th width="33%" align="center">
-        <img src="./assets/logo-skill-guard.png" width="48" height="48" alt="Skill Guard"><br>
+        <img src="https://cdn.jsdelivr.net/gh/trexstudio-bot/agy-harness-kit@e48698d/docs/assets/logo-skill-guard.png" width="48" height="48" alt="Skill Guard"><br>
         <strong><code>skill-guard</code></strong> <code>v3.1.0</code>
       </th>
       <th width="33%" align="center">
-        <img src="./assets/logo-context-mode.png" width="48" height="48" alt="Context Mode"><br>
+        <img src="https://cdn.jsdelivr.net/gh/trexstudio-bot/agy-harness-kit@e48698d/docs/assets/logo-context-mode.png" width="48" height="48" alt="Context Mode"><br>
         <strong><code>context-mode</code></strong> <code>v2.5.0</code>
       </th>
     </tr>

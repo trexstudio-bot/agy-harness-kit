@@ -1,5 +1,5 @@
 <div align="center">
-  <img alt="AGY Harness Kit — Antigravity용 결정적 안전 가드레일, 5계층 Skill/MCP 보안, 컨텍스트 제어" src="./assets/hero.png" width="100%">
+  <img alt="AGY Harness Kit — Antigravity용 결정적 안전 가드레일, 5계층 Skill/MCP 보안, 컨텍스트 제어" src="https://cdn.jsdelivr.net/gh/trexstudio-bot/agy-harness-kit@e48698d/docs/assets/hero.png" width="100%">
 
   <p>
     <a href="https://github.com/trexstudio-bot/agy-harness-kit/releases/tag/v3.8.0"><img src="https://img.shields.io/badge/release-v3.8.0-0284C7?style=flat-square" alt="Release v3.8.0"></a>
@@ -61,16 +61,16 @@
 모든 턴은 **5단계 결정적 파이프라인**을 거치며, 공급망 검사와 전문 스킬은 필요할 때만 로드됩니다.
 
 <p align="center">
-  <img alt="AGY Harness Kit 5단계 라이프사이클 워크플로우" src="./assets/workflow.png" width="100%">
+  <img alt="AGY Harness Kit 5단계 라이프사이클 워크플로우" src="https://cdn.jsdelivr.net/gh/trexstudio-bot/agy-harness-kit@e48698d/docs/assets/workflow.png" width="100%">
 </p>
 
 | 단계 | 훅 / 진입점 | 동작 | 평균 시간 |
 | :---: | :--- | :--- | :---: |
-| **1** | **`SessionStart`**<br><code>session_context.py</code> | 가벼운 L2 상태(`git`, `features.json`, `task_plan.md`, `progress.md`)를 불러오고 worktree별 `base_sha` 고정. 이전 세션 크래시 시 1줄 알림 표시. | `~32 ms` |
-| **2** | **`PreInvocation`**<br><code>session_context.py</code> | 턴 중간 도구 호출(`invocationNum > 0`)은 즉시 `{}` 반환. `invocationNum == 0`에서만 실제 토큰 계측(1M 모델 `160K` 경고 / `240K` 임계), `/compact` 시 초기화. | `~26 ms` |
-| **3** | **`PreToolUse`**<br><code>pre_tool_guard.py</code><br>(in-process <code>context_mode_hook</code>) | 동시 설치 시 **Python 프로세스 1개**만 실행(중복 훅 자동 비활성화, 단독 설치 호환 유지). Tier-1 `DENY`, Tier-2 `FORCE_ASK`, 비신뢰 저장소 간접 프롬프트 인젝션 탐지 및 출력 제한 적용. | `~36 ms` |
+| **1** | **`SessionStart`**<br><code>session_context.py</code> | 가벼운 L2 상태(`git`, `features.json`, `task_plan.md`, `progress.md`)를 불러오고 worktree별 `base_sha` 고정. 이전 세션 크래시 시 1줄 알림 표시. | `~32ms` |
+| **2** | **`PreInvocation`**<br><code>session_context.py</code> | 턴 중간 도구 호출(`invocationNum > 0`)은 즉시 `{}` 반환. `invocationNum == 0`에서만 실제 토큰 계측(1M 모델 `160K` 경고 / `240K` 임계), `/compact` 시 초기화. | `~26ms` |
+| **3** | **`PreToolUse`**<br><code>pre_tool_guard.py</code><br>(in-process <code>context_mode_hook</code>) | 동시 설치 시 **Python 프로세스 1개**만 실행(중복 훅 자동 비활성화, 단독 설치 호환 유지). Tier-1 `DENY`, Tier-2 `FORCE_ASK`, 비신뢰 저장소 간접 프롬프트 인젝션 탐지 및 출력 제한 적용. | `~39ms` |
 | **4** | **`Tool / MCP Run`**<br><code>launcher.mjs</code> | `*KEY*`, `*SECRET*`, `*TOKEN*`, `AWS_*`, `OCI_*`, `GITHUB_TOKEN`을 제거한 자식 프로세스에서 `context-mode`를 실행하고 대용량 로그를 SQLite FTS5에 인덱싱. | `~94% 절감` |
-| **5** | **`PostToolUse → Stop`**<br><code>stop_verify.py</code> | 현재 worktree만 dirty로 표시하고 JSON/Python 구문을 즉시 확인. `Stop` 시 AST 중복, 조작 diff(테스트 삭제·`@ts-ignore`·`pytest.mark.skip`), 타입 체크 실행. | `~32 ms` |
+| **5** | **`PostToolUse → Stop`**<br><code>stop_verify.py</code> | 현재 worktree만 dirty로 표시하고 JSON/Python 구문을 즉시 확인. `Stop` 시 AST 중복, 조작 diff(테스트 삭제·`@ts-ignore`·`pytest.mark.skip`), 타입 체크 실행. | `~32ms` |
 
 ---
 
@@ -81,15 +81,15 @@
   <thead>
     <tr>
       <th width="33%" align="center">
-        <img src="./assets/logo-agy-harness.png" width="48" height="48" alt="AGY Agent Harness"><br>
+        <img src="https://cdn.jsdelivr.net/gh/trexstudio-bot/agy-harness-kit@e48698d/docs/assets/logo-agy-harness.png" width="48" height="48" alt="AGY Agent Harness"><br>
         <strong><code>agy-harness</code></strong> <code>v3.8.0</code>
       </th>
       <th width="33%" align="center">
-        <img src="./assets/logo-skill-guard.png" width="48" height="48" alt="Skill Guard"><br>
+        <img src="https://cdn.jsdelivr.net/gh/trexstudio-bot/agy-harness-kit@e48698d/docs/assets/logo-skill-guard.png" width="48" height="48" alt="Skill Guard"><br>
         <strong><code>skill-guard</code></strong> <code>v3.1.0</code>
       </th>
       <th width="33%" align="center">
-        <img src="./assets/logo-context-mode.png" width="48" height="48" alt="Context Mode"><br>
+        <img src="https://cdn.jsdelivr.net/gh/trexstudio-bot/agy-harness-kit@e48698d/docs/assets/logo-context-mode.png" width="48" height="48" alt="Context Mode"><br>
         <strong><code>context-mode</code></strong> <code>v2.5.0</code>
       </th>
     </tr>

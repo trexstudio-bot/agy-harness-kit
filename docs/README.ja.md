@@ -1,5 +1,5 @@
 <div align="center">
-  <img alt="AGY Harness Kit — Antigravity 向け決定論的ガードレール、5 層 Skill/MCP セキュリティとコンテキスト制御" src="./assets/hero.png" width="100%">
+  <img alt="AGY Harness Kit — Antigravity 向け決定論的ガードレール、5 層 Skill/MCP セキュリティとコンテキスト制御" src="https://cdn.jsdelivr.net/gh/trexstudio-bot/agy-harness-kit@e48698d/docs/assets/hero.png" width="100%">
 
   <p>
     <a href="https://github.com/trexstudio-bot/agy-harness-kit/releases/tag/v3.8.0"><img src="https://img.shields.io/badge/release-v3.8.0-0284C7?style=flat-square" alt="Release v3.8.0"></a>
@@ -61,16 +61,16 @@
 すべてのターンは **5 段階の決定論的パイプライン** を通過し、サプライチェーン検証や専門スキルは必要時までアイドルコンテキストを消費しません。
 
 <p align="center">
-  <img alt="AGY Harness Kit 5 段階ライフサイクルワークフロー" src="./assets/workflow.png" width="100%">
+  <img alt="AGY Harness Kit 5 段階ライフサイクルワークフロー" src="https://cdn.jsdelivr.net/gh/trexstudio-bot/agy-harness-kit@e48698d/docs/assets/workflow.png" width="100%">
 </p>
 
 | 段階 | フック / 入口 | 処理内容 | 目安時間 |
 | :---: | :--- | :--- | :---: |
-| **1** | **`SessionStart`**<br><code>session_context.py</code> | 軽量な L2 状態（`git`、`features.json`、`task_plan.md`、`progress.md`）を読み込み、worktree 別の `base_sha` を固定。前回のクラッシュがあれば 1 行で通知。 | `~32 ms` |
-| **2** | **`PreInvocation`**<br><code>session_context.py</code> | ターン途中のツール実行（`invocationNum > 0`）は即 `{}`。`invocationNum == 0` のみ実トークンを計測（1M モデル `neon`/`helium`/`carbon`/`hydrogen` は `160K` 警告 / `240K` 臨界）、`/compact` でリセット。 | `~26 ms` |
-| **3** | **`PreToolUse`**<br><code>pre_tool_guard.py</code><br>（in-process <code>context_mode_hook</code>） | 両プラグイン導入時は **1 Python プロセス** で実行（重複フックは自動無効化、単体動作も維持）。Tier-1 `DENY`、Tier-2 `FORCE_ASK`、未信頼 repo の間接プロンプトインジェクション検知、出力上限制御を適用。 | `~36 ms` |
+| **1** | **`SessionStart`**<br><code>session_context.py</code> | 軽量な L2 状態（`git`、`features.json`、`task_plan.md`、`progress.md`）を読み込み、worktree 別の `base_sha` を固定。前回のクラッシュがあれば 1 行で通知。 | `~32ms` |
+| **2** | **`PreInvocation`**<br><code>session_context.py</code> | ターン途中のツール実行（`invocationNum > 0`）は即 `{}`。`invocationNum == 0` のみ実トークンを計測（1M モデル `neon`/`helium`/`carbon`/`hydrogen` は `160K` 警告 / `240K` 臨界）、`/compact` でリセット。 | `~26ms` |
+| **3** | **`PreToolUse`**<br><code>pre_tool_guard.py</code><br>（in-process <code>context_mode_hook</code>） | 両プラグイン導入時は **1 Python プロセス** で実行（重複フックは自動無効化、単体動作も維持）。Tier-1 `DENY`、Tier-2 `FORCE_ASK`、未信頼 repo の間接プロンプトインジェクション検知、出力上限制御を適用。 | `~39ms` |
 | **4** | **`Tool / MCP Run`**<br><code>launcher.mjs</code> | `*KEY*`・`*SECRET*`・`*TOKEN*`・`AWS_*`・`OCI_*`・`GITHUB_TOKEN` を除去した子プロセスで `context-mode` を実行し、巨大ログを SQLite FTS5 に索引化。 | `約 94% 削減` |
-| **5** | **`PostToolUse → Stop`**<br><code>stop_verify.py</code> | 現在の worktree のみ dirty 化し、JSON/Python 構文を即確認。`Stop` 時に AST 重複、不正 diff（テスト削除・新規 `@ts-ignore` / `pytest.mark.skip`）、型チェック（`tsc`、`pyright`、`cargo check`、`go vet`）を実施。 | `~32 ms` |
+| **5** | **`PostToolUse → Stop`**<br><code>stop_verify.py</code> | 現在の worktree のみ dirty 化し、JSON/Python 構文を即確認。`Stop` 時に AST 重複、不正 diff（テスト削除・新規 `@ts-ignore` / `pytest.mark.skip`）、型チェック（`tsc`、`pyright`、`cargo check`、`go vet`）を実施。 | `~32ms` |
 
 ---
 
@@ -81,15 +81,15 @@
   <thead>
     <tr>
       <th width="33%" align="center">
-        <img src="./assets/logo-agy-harness.png" width="48" height="48" alt="AGY Agent Harness"><br>
+        <img src="https://cdn.jsdelivr.net/gh/trexstudio-bot/agy-harness-kit@e48698d/docs/assets/logo-agy-harness.png" width="48" height="48" alt="AGY Agent Harness"><br>
         <strong><code>agy-harness</code></strong> <code>v3.8.0</code>
       </th>
       <th width="33%" align="center">
-        <img src="./assets/logo-skill-guard.png" width="48" height="48" alt="Skill Guard"><br>
+        <img src="https://cdn.jsdelivr.net/gh/trexstudio-bot/agy-harness-kit@e48698d/docs/assets/logo-skill-guard.png" width="48" height="48" alt="Skill Guard"><br>
         <strong><code>skill-guard</code></strong> <code>v3.1.0</code>
       </th>
       <th width="33%" align="center">
-        <img src="./assets/logo-context-mode.png" width="48" height="48" alt="Context Mode"><br>
+        <img src="https://cdn.jsdelivr.net/gh/trexstudio-bot/agy-harness-kit@e48698d/docs/assets/logo-context-mode.png" width="48" height="48" alt="Context Mode"><br>
         <strong><code>context-mode</code></strong> <code>v2.5.0</code>
       </th>
     </tr>

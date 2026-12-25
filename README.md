@@ -1,6 +1,6 @@
 <div align="center">
   <a href="https://github.com/trexstudio-bot/agy-harness-kit/releases/tag/v3.8.0">
-    <img alt="AGY Harness Kit v3.8.0 — Deterministic post-trust guardrails, 5-layer skill/MCP security, and context-rot throttling for Antigravity" src="./docs/assets/hero.png" width="100%">
+    <img alt="AGY Harness Kit v3.8.0 — Deterministic post-trust guardrails, 5-layer skill/MCP security, and context-rot throttling for Antigravity" src="https://cdn.jsdelivr.net/gh/trexstudio-bot/agy-harness-kit@e48698d/docs/assets/hero.png" width="100%">
   </a>
 
   <p>
@@ -88,7 +88,7 @@ Prompt rules alone get forgotten under long context or untrusted repos. **AGY Ha
 Every turn flows through a **5-stage deterministic pipeline** (top), while third-party supply-chain scans and specialized skills stay completely out of idle context until needed (bottom):
 
 <p align="center">
-  <img alt="AGY Harness Kit End-to-End 5-Stage Lifecycle Workflow and On-Demand Sidecars" src="./docs/assets/workflow.png" width="100%">
+  <img alt="AGY Harness Kit End-to-End 5-Stage Lifecycle Workflow and On-Demand Sidecars" src="https://cdn.jsdelivr.net/gh/trexstudio-bot/agy-harness-kit@e48698d/docs/assets/workflow.png" width="100%">
 </p>
 
 ### Step-by-Step Lifecycle Breakdown
@@ -123,15 +123,15 @@ flowchart LR
   <thead>
     <tr>
       <th width="33%" align="center">
-        <img src="./docs/assets/logo-agy-harness.png" width="48" height="48" alt="AGY Agent Harness"><br>
+        <img src="https://cdn.jsdelivr.net/gh/trexstudio-bot/agy-harness-kit@e48698d/docs/assets/logo-agy-harness.png" width="48" height="48" alt="AGY Agent Harness"><br>
         <strong><code>agy-harness</code></strong> <code>v3.8.0</code>
       </th>
       <th width="33%" align="center">
-        <img src="./docs/assets/logo-skill-guard.png" width="48" height="48" alt="Skill Guard"><br>
+        <img src="https://cdn.jsdelivr.net/gh/trexstudio-bot/agy-harness-kit@e48698d/docs/assets/logo-skill-guard.png" width="48" height="48" alt="Skill Guard"><br>
         <strong><code>skill-guard</code></strong> <code>v3.1.0</code>
       </th>
       <th width="33%" align="center">
-        <img src="./docs/assets/logo-context-mode.png" width="48" height="48" alt="Context Mode"><br>
+        <img src="https://cdn.jsdelivr.net/gh/trexstudio-bot/agy-harness-kit@e48698d/docs/assets/logo-context-mode.png" width="48" height="48" alt="Context Mode"><br>
         <strong><code>context-mode</code></strong> <code>v2.5.0</code>
       </th>
     </tr>

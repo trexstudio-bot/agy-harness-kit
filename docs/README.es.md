@@ -1,5 +1,5 @@
 <div align="center">
-  <img alt="AGY Harness Kit — Protecciones deterministas, seguridad Skill/MCP en 5 capas y control de contexto para Antigravity" src="./assets/hero.png" width="100%">
+  <img alt="AGY Harness Kit — Protecciones deterministas, seguridad Skill/MCP en 5 capas y control de contexto para Antigravity" src="https://cdn.jsdelivr.net/gh/trexstudio-bot/agy-harness-kit@e48698d/docs/assets/hero.png" width="100%">
 
   <p>
     <a href="https://github.com/trexstudio-bot/agy-harness-kit/releases/tag/v3.8.0"><img src="https://img.shields.io/badge/release-v3.8.0-0284C7?style=flat-square" alt="Release v3.8.0"></a>
@@ -61,16 +61,16 @@ Las instrucciones en prompt se olvidan bajo contexto largo o archivos no confiab
 Cada turno atraviesa una **tubería determinista de 5 etapas**, mientras los escaneos y skills especializadas permanecen en 0 tokens hasta que se necesitan:
 
 <p align="center">
-  <img alt="Flujo de ciclo de vida de 5 etapas de AGY Harness Kit" src="./assets/workflow.png" width="100%">
+  <img alt="Flujo de ciclo de vida de 5 etapas de AGY Harness Kit" src="https://cdn.jsdelivr.net/gh/trexstudio-bot/agy-harness-kit@e48698d/docs/assets/workflow.png" width="100%">
 </p>
 
 | Etapa | Hook / entrada | Qué ocurre | Coste típico |
 | :---: | :--- | :--- | :---: |
-| **1** | **`SessionStart`**<br><code>session_context.py</code> | Hidrata el estado L2 (`git`, `features.json`, `task_plan.md`, `progress.md`), fija `base_sha` por worktree y avisa en una línea si un hook falló antes. | `~32 ms` |
-| **2** | **`PreInvocation`**<br><code>session_context.py</code> | En bucles intermedios (`invocationNum > 0`) devuelve `{}`. Solo en `invocationNum == 0` mide tokens reales (`160K` aviso / `240K` crítico en modelos 1M) y se reinicia tras `/compact`. | `~26 ms` |
-| **3** | **`PreToolUse`**<br><code>pre_tool_guard.py</code><br>(<code>context_mode_hook</code> en proceso) | Ejecuta **un solo proceso Python** cuando ambos plugins están instalados (el modo independiente sigue intacto). Aplica Tier-1 `DENY`, Tier-2 `FORCE_ASK`, defensa PI indirecta y acotado de comandos. | `~36 ms` |
+| **1** | **`SessionStart`**<br><code>session_context.py</code> | Hidrata el estado L2 (`git`, `features.json`, `task_plan.md`, `progress.md`), fija `base_sha` por worktree y avisa en una línea si un hook falló antes. | `~32ms` |
+| **2** | **`PreInvocation`**<br><code>session_context.py</code> | En bucles intermedios (`invocationNum > 0`) devuelve `{}`. Solo en `invocationNum == 0` mide tokens reales (`160K` aviso / `240K` crítico en modelos 1M) y se reinicia tras `/compact`. | `~26ms` |
+| **3** | **`PreToolUse`**<br><code>pre_tool_guard.py</code><br>(<code>context_mode_hook</code> en proceso) | Ejecuta **un solo proceso Python** cuando ambos plugins están instalados (el modo independiente sigue intacto). Aplica Tier-1 `DENY`, Tier-2 `FORCE_ASK`, defensa PI indirecta y acotado de comandos. | `~39ms` |
 | **4** | **`Tool / MCP Run`**<br><code>launcher.mjs</code> | Lanza `context-mode` sin variables `*KEY*`, `*SECRET*`, `*TOKEN*`, `AWS_*`, `OCI_*`, `GITHUB_TOKEN`, indexando salidas grandes en SQLite FTS5. | `~94% menos` |
-| **5** | **`PostToolUse → Stop`**<br><code>stop_verify.py</code> | Marca solo el worktree activo, valida JSON/Python al instante y al cerrar audita AST, diff antitrampas y typecheckers (`tsc`, `pyright`, `cargo check`, `go vet`). | `~32 ms` |
+| **5** | **`PostToolUse → Stop`**<br><code>stop_verify.py</code> | Marca solo el worktree activo, valida JSON/Python al instante y al cerrar audita AST, diff antitrampas y typecheckers (`tsc`, `pyright`, `cargo check`, `go vet`). | `~32ms` |
 
 ---
 
@@ -81,15 +81,15 @@ Cada turno atraviesa una **tubería determinista de 5 etapas**, mientras los esc
   <thead>
     <tr>
       <th width="33%" align="center">
-        <img src="./assets/logo-agy-harness.png" width="48" height="48" alt="AGY Agent Harness"><br>
+        <img src="https://cdn.jsdelivr.net/gh/trexstudio-bot/agy-harness-kit@e48698d/docs/assets/logo-agy-harness.png" width="48" height="48" alt="AGY Agent Harness"><br>
         <strong><code>agy-harness</code></strong> <code>v3.8.0</code>
       </th>
       <th width="33%" align="center">
-        <img src="./assets/logo-skill-guard.png" width="48" height="48" alt="Skill Guard"><br>
+        <img src="https://cdn.jsdelivr.net/gh/trexstudio-bot/agy-harness-kit@e48698d/docs/assets/logo-skill-guard.png" width="48" height="48" alt="Skill Guard"><br>
         <strong><code>skill-guard</code></strong> <code>v3.1.0</code>
       </th>
       <th width="33%" align="center">
-        <img src="./assets/logo-context-mode.png" width="48" height="48" alt="Context Mode"><br>
+        <img src="https://cdn.jsdelivr.net/gh/trexstudio-bot/agy-harness-kit@e48698d/docs/assets/logo-context-mode.png" width="48" height="48" alt="Context Mode"><br>
         <strong><code>context-mode</code></strong> <code>v2.5.0</code>
       </th>
     </tr>

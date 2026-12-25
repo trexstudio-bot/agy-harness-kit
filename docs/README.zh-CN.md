@@ -1,5 +1,5 @@
 <div align="center">
-  <img alt="AGY Harness Kit — Antigravity 确定性安全护栏、5 层 Skill/MCP 安全扫描与上下文节流套件" src="./assets/hero.png" width="100%">
+  <img alt="AGY Harness Kit — Antigravity 确定性安全护栏、5 层 Skill/MCP 安全扫描与上下文节流套件" src="https://cdn.jsdelivr.net/gh/trexstudio-bot/agy-harness-kit@e48698d/docs/assets/hero.png" width="100%">
 
   <p>
     <a href="https://github.com/trexstudio-bot/agy-harness-kit/releases/tag/v3.8.0"><img src="https://img.shields.io/badge/release-v3.8.0-0284C7?style=flat-square" alt="Release v3.8.0"></a>
@@ -61,16 +61,16 @@
 每轮对话依次经过**5 阶段确定性流水线**，第三方供应链扫描与专项技能平时不占常驻 token，按需加载：
 
 <p align="center">
-  <img alt="AGY Harness Kit 5 阶段生命周期工作流程" src="./assets/workflow.png" width="100%">
+  <img alt="AGY Harness Kit 5 阶段生命周期工作流程" src="https://cdn.jsdelivr.net/gh/trexstudio-bot/agy-harness-kit@e48698d/docs/assets/workflow.png" width="100%">
 </p>
 
 | 阶段 | Hook / 入口 | 执行内容 | 典型耗时 |
 | :---: | :--- | :--- | :---: |
-| **1** | **`SessionStart`**<br><code>session_context.py</code> | 精简加载 L2 状态（`git`、`features.json`、`task_plan.md`、`progress.md`），锁定 worktree 专属 `base_sha`；若上次 hook 异常，显示一行提醒。 | `~32 ms` |
-| **2** | **`PreInvocation`**<br><code>session_context.py</code> | 工具循环中途（`invocationNum > 0`）直接返回 `{}`；仅在 `invocationNum == 0` 统计真实 transcript token（1M 模型 `neon`/`helium`/`carbon`/`hydrogen` 为 `160K` 警告 / `240K` 临界），`/compact` 后自动重置。 | `~26 ms` |
-| **3** | **`PreToolUse`**<br><code>pre_tool_guard.py</code><br>（in-process <code>context_mode_hook</code>） | 三插件共存时仅启动**一个 Python 进程**（安装脚本自动停用重复的 `context-mode` hook，独立安装不受影响）。执行 Tier-1 `DENY`、Tier-2 `FORCE_ASK`、不可信仓库间接提示注入防护并自动截断冗余输出。 | `~36 ms` |
+| **1** | **`SessionStart`**<br><code>session_context.py</code> | 精简加载 L2 状态（`git`、`features.json`、`task_plan.md`、`progress.md`），锁定 worktree 专属 `base_sha`；若上次 hook 异常，显示一行提醒。 | `~32ms` |
+| **2** | **`PreInvocation`**<br><code>session_context.py</code> | 工具循环中途（`invocationNum > 0`）直接返回 `{}`；仅在 `invocationNum == 0` 统计真实 transcript token（1M 模型 `neon`/`helium`/`carbon`/`hydrogen` 为 `160K` 警告 / `240K` 临界），`/compact` 后自动重置。 | `~26ms` |
+| **3** | **`PreToolUse`**<br><code>pre_tool_guard.py</code><br>（in-process <code>context_mode_hook</code>） | 三插件共存时仅启动**一个 Python 进程**（安装脚本自动停用重复的 `context-mode` hook，独立安装不受影响）。执行 Tier-1 `DENY`、Tier-2 `FORCE_ASK`、不可信仓库间接提示注入防护并自动截断冗余输出。 | `~39ms` |
 | **4** | **`Tool / MCP Run`**<br><code>launcher.mjs</code> | 在脱敏子进程中运行 `context-mode`（剔除 `*KEY*`、`*SECRET*`、`*TOKEN*`、`AWS_*`、`OCI_*`、`GITHUB_TOKEN`），将大日志/文档写入 SQLite FTS5。 | `省 ~94%` |
-| **5** | **`PostToolUse → Stop`**<br><code>stop_verify.py</code> | 仅将当前 worktree 标记为 dirty，即时校验 JSON/Python 语法；`Stop` 阶段执行 AST 重复、反作弊 diff（删测试／新增 `@ts-ignore` 或 `pytest.mark.skip`）及类型检查（`tsc`、`pyright`、`cargo check`、`go vet`）。 | `~32 ms` |
+| **5** | **`PostToolUse → Stop`**<br><code>stop_verify.py</code> | 仅将当前 worktree 标记为 dirty，即时校验 JSON/Python 语法；`Stop` 阶段执行 AST 重复、反作弊 diff（删测试／新增 `@ts-ignore` 或 `pytest.mark.skip`）及类型检查（`tsc`、`pyright`、`cargo check`、`go vet`）。 | `~32ms` |
 
 ---
 
@@ -81,15 +81,15 @@
   <thead>
     <tr>
       <th width="33%" align="center">
-        <img src="./assets/logo-agy-harness.png" width="48" height="48" alt="AGY Agent Harness"><br>
+        <img src="https://cdn.jsdelivr.net/gh/trexstudio-bot/agy-harness-kit@e48698d/docs/assets/logo-agy-harness.png" width="48" height="48" alt="AGY Agent Harness"><br>
         <strong><code>agy-harness</code></strong> <code>v3.8.0</code>
       </th>
       <th width="33%" align="center">
-        <img src="./assets/logo-skill-guard.png" width="48" height="48" alt="Skill Guard"><br>
+        <img src="https://cdn.jsdelivr.net/gh/trexstudio-bot/agy-harness-kit@e48698d/docs/assets/logo-skill-guard.png" width="48" height="48" alt="Skill Guard"><br>
         <strong><code>skill-guard</code></strong> <code>v3.1.0</code>
       </th>
       <th width="33%" align="center">
-        <img src="./assets/logo-context-mode.png" width="48" height="48" alt="Context Mode"><br>
+        <img src="https://cdn.jsdelivr.net/gh/trexstudio-bot/agy-harness-kit@e48698d/docs/assets/logo-context-mode.png" width="48" height="48" alt="Context Mode"><br>
         <strong><code>context-mode</code></strong> <code>v2.5.0</code>
       </th>
     </tr>
