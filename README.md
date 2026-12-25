@@ -21,6 +21,18 @@
     <a href="#on-demand-skills--utilities-0-idle-tokens"><strong>Skills &amp; Ops</strong></a> &nbsp;·&nbsp;
     <a href="#upgrade-safe-configuration"><strong>Configuration</strong></a>
   </p>
+
+  <p>
+    <strong>English</strong> &nbsp;|&nbsp;
+    <a href="./docs/README.zh-HK.md">廣東話 (zh-HK)</a> &nbsp;|&nbsp;
+    <a href="./docs/README.zh-TW.md">繁體中文 (zh-TW)</a> &nbsp;|&nbsp;
+    <a href="./docs/README.zh-CN.md">简体中文 (zh-CN)</a> &nbsp;|&nbsp;
+    <a href="./docs/README.ja.md">日本語 (ja)</a> &nbsp;|&nbsp;
+    <a href="./docs/README.ko.md">한국어 (ko)</a> &nbsp;|&nbsp;
+    <a href="./docs/README.es.md">Español (es)</a> &nbsp;|&nbsp;
+    <a href="./docs/README.de.md">Deutsch (de)</a> &nbsp;|&nbsp;
+    <a href="./docs/README.fr.md">Français (fr)</a>
+  </p>
 </div>
 
 ---
@@ -186,17 +198,17 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 -Upgrade
 
 Only the selected locale's `AGENTS.<lang>.md` installs into `rules/AGENTS.md`. Hook messages live in external `locales/messages/<lang>.json` files lazy-loaded only when `language != "en"` (with automatic fallback to English):
 
-| Code | Language | Install Flag (macOS/Linux) | Install Flag (Windows) |
-| :--- | :--- | :--- | :--- |
-| `en` | English *(default)* | `--lang en` | `-Lang en` |
-| `zh-HK` | Cantonese (Traditional) | `--lang zh-HK` | `-Lang zh-HK` |
-| `zh-TW` | Traditional Chinese (TW) | `--lang zh-TW` | `-Lang zh-TW` |
-| `zh-CN` | Simplified Chinese | `--lang zh-CN` | `-Lang zh-CN` |
-| `ja` | Japanese | `--lang ja` | `-Lang ja` |
-| `ko` | Korean | `--lang ko` | `-Lang ko` |
-| `es` | Spanish | `--lang es` | `-Lang es` |
-| `de` | German | `--lang de` | `-Lang de` |
-| `fr` | French | `--lang fr` | `-Lang fr` |
+| Code | Language | Guide | Install Flag (macOS/Linux) | Install Flag (Windows) |
+| :--- | :--- | :--- | :--- | :--- |
+| `en` | English *(default)* | [README](./README.md) | `--lang en` | `-Lang en` |
+| `zh-HK` | Cantonese (Traditional) | [廣東話指南](./docs/README.zh-HK.md) | `--lang zh-HK` | `-Lang zh-HK` |
+| `zh-TW` | Traditional Chinese (TW) | [繁體中文指南](./docs/README.zh-TW.md) | `--lang zh-TW` | `-Lang zh-TW` |
+| `zh-CN` | Simplified Chinese | [简体中文指南](./docs/README.zh-CN.md) | `--lang zh-CN` | `-Lang zh-CN` |
+| `ja` | Japanese | [日本語ガイド](./docs/README.ja.md) | `--lang ja` | `-Lang ja` |
+| `ko` | Korean | [한국어 가이드](./docs/README.ko.md) | `--lang ko` | `-Lang ko` |
+| `es` | Spanish | [Guía en español](./docs/README.es.md) | `--lang es` | `-Lang es` |
+| `de` | German | [Anleitung (DE)](./docs/README.de.md) | `--lang de` | `-Lang de` |
+| `fr` | French | [Guide (FR)](./docs/README.fr.md) | `--lang fr` | `-Lang fr` |
 
 <details>
 <summary><strong>More installer options (selective plugins, pinned tag, rollback, uninstall)</strong></summary>
