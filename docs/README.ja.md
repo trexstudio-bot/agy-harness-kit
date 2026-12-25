@@ -43,7 +43,7 @@
 | **1. 悪性スキルによる認証情報窃取（例：2026 年 12 月 LeaderboardCoup / `skills.sh`）** | 導入**前**の 5 層スキャン（Python AST + JS/TS taint、dropper/LOLBin 検知、MCP SHA-256 固定、fail-closed `--stage`） | **`skill-guard`** *（単体ですぐ導入可能）* |
 | **2. `.env`、SSH 秘密鍵、API トークンの漏洩** | `PreToolUse` で危険なシェル、Docker 脱出、ブラウザ資格情報、`~/.ssh` / `.env` の読取を実行前に `DENY` / `FORCE_ASK` | **`agy-harness`** |
 | **3. テスト削除や `@ts-ignore` による偽のグリーン CI** | `Stop` ゲートがテスト削除・新規 `@ts-ignore` / `pytest.mark.skip`・構文／AST 重複を検知し、`tsc` / `pyright` / `cargo check` / `go vet` を実行 | **`agy-harness`** |
-| **4. コンテキスト肥大化と無制限 `git log` / `rg` / >64 KB 出力** | 同一プロセス内で自動上限適用（`git log -n 30 --oneline`）+ 環境変数洗浄済み FTS5 MCP サンドボックス（約 94% 削減）+ 1M モデル計測（`neon`、`helium`、`carbon`、`hydrogen`） | **`context-mode`** *（`agy-harness` と同プロセス実行）* |
+| **4. コンテキスト肥大化と無制限 `git log` / `rg` / >64 KB 出力** | 同一プロセス内で自動上限適用（`git log -n 30 --oneline`）+ 環境変数洗浄済み FTS5 MCP サンドボックス（上流 `mksglu/context-mode` のベンチマークで約 94% 削減）+ 1M モデル計測（`neon`、`helium`、`carbon`、`hydrogen`） | **`context-mode`** *（`agy-harness` と同プロセス実行）* |
 
 ### 初めてこの Repo を訪れた方へ（10 秒で選ぶ開始ルート）
 
@@ -69,7 +69,7 @@
 | **1** | **`SessionStart`**<br><code>session_context.py</code> | 軽量な L2 状態（`git`、`features.json`、`task_plan.md`、`progress.md`）を読み込み、worktree 別の `base_sha` を固定。前回のクラッシュがあれば 1 行で通知。 | `~32ms` |
 | **2** | **`PreInvocation`**<br><code>session_context.py</code> | ターン途中のツール実行（`invocationNum > 0`）は即 `{}`。`invocationNum == 0` のみ実トークンを計測（1M モデル `neon`/`helium`/`carbon`/`hydrogen` は `160K` 警告 / `240K` 臨界）、`/compact` でリセット。 | `~26ms` |
 | **3** | **`PreToolUse`**<br><code>pre_tool_guard.py</code><br>（in-process <code>context_mode_hook</code>） | 両プラグイン導入時は **1 Python プロセス** で実行（重複フックは自動無効化、単体動作も維持）。Tier-1 `DENY`、Tier-2 `FORCE_ASK`、未信頼 repo の間接プロンプトインジェクション検知、出力上限制御を適用。 | `~39ms` |
-| **4** | **`Tool / MCP Run`**<br><code>launcher.mjs</code> | `*KEY*`・`*SECRET*`・`*TOKEN*`・`AWS_*`・`OCI_*`・`GITHUB_TOKEN` を除去した子プロセスで `context-mode` を実行し、巨大ログを SQLite FTS5 に索引化。 | `約 94% 削減` |
+| **4** | **`Tool / MCP Run`**<br><code>launcher.mjs</code> | `*KEY*`・`*SECRET*`・`*TOKEN*`・`AWS_*`・`OCI_*`・`GITHUB_TOKEN` を除去した子プロセスで `context-mode` を実行し、巨大ログを SQLite FTS5 に索引化。 | `約 94% 削減（上流）` |
 | **5** | **`PostToolUse → Stop`**<br><code>stop_verify.py</code> | 現在の worktree のみ dirty 化し、JSON/Python 構文を即確認。`Stop` 時に AST 重複、不正 diff（テスト削除・新規 `@ts-ignore` / `pytest.mark.skip`）、型チェック（`tsc`、`pyright`、`cargo check`、`go vet`）を実施。 | `~32ms` |
 
 ---
@@ -163,6 +163,8 @@ $ git diff HEAD -> added `// @ts-ignore`
 ### macOS / Linux
 
 ```bash
+git clone https://github.com/trexstudio-bot/agy-harness-kit.git && cd agy-harness-kit
+
 # まずは skill-guard 単体から導入（外部スキル導入前スキャン）
 ./install.sh --plugins skill-guard --lang ja
 
@@ -176,6 +178,9 @@ $ git diff HEAD -> added `// @ts-ignore`
 ### Windows（PowerShell 5.1+ / PowerShell 7+）
 
 ```powershell
+git clone https://github.com/trexstudio-bot/agy-harness-kit.git
+cd agy-harness-kit
+
 powershell -ExecutionPolicy Bypass -File .\install.ps1 -Lang ja
 powershell -ExecutionPolicy Bypass -File .\install.ps1 -Upgrade -Lang ja
 ```
@@ -212,7 +217,7 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall
 | **`workflow-review-fix`** | Skill | **Neon**（深査は **Carbon**）ブラインドレビュー＋並列 **Helium**/`flash` worktree 修正。 |
 | **`workflow-feature-fleet`** | Skill | **Neon オーケストレータ + Helium サブエージェント** 並列開発テンプレート。 |
 | **`vibe-ship-gate`** / **`l2-dreaming-consolidate`** | Skill | リリース前 4 ゲートチェックと週次 L2 メモリ整理。 |
-| **`harness_doctor.py --fix`** | CLI | 9 項目診断。`--fix` で FTS5 索引再構築・`node_modules` 復旧・実行権限修復。 |
+| **`harness_doctor.py --fix`** | CLI | 9 項目診断。`--fix` でインメモリ FTS5 索引を検証（SQLite ファイルは永続化せず）・`node_modules` 復旧・実行権限修復。 |
 | **`harness_stats.py --days 30`** | CLI | ローカル専用の統計集計（`{ts, hook, rule_id, verdict}` のみ記録、パス・コード・機密は非保存）。 |
 | **`kb_search.py`** / **`harness_audit.py`** | CLI | SQLite FTS5 高速ナレッジ検索と常時ルール負債スコア（`100/100`）。 |
 
@@ -245,6 +250,8 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall
 python3 ~/.gemini/config/plugins/agy-harness/scripts/harness_doctor.py --workspace .
 python3 ~/.gemini/config/plugins/agy-harness/scripts/harness_stats.py --days 30
 ```
+
+> ソースからの全テスト・リリースパッケージング・厳格検証は [Verification, Diagnostics & Release Packaging](../README.md#verification-diagnostics--release-packaging) を参照してください。
 
 ---
 

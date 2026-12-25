@@ -16,12 +16,21 @@ set -euo pipefail
 
 export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH"
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_SOURCE="${BASH_SOURCE[0]:-}"
+if [[ -z "$SCRIPT_SOURCE" || ! -e "$SCRIPT_SOURCE" ]]; then
+  printf '[ERR]  Piped execution (curl | bash) is not supported.\n' >&2
+  printf '       Clone the repository first:\n' >&2
+  printf '         git clone https://github.com/trexstudio-bot/agy-harness-kit.git && cd agy-harness-kit && ./install.sh\n' >&2
+  exit 1
+fi
+SCRIPT_DIR="$(cd "$(dirname "$SCRIPT_SOURCE")" && pwd)"
 DEFAULT_PLUGINS="agy-harness,skill-guard,context-mode"
 PLUGINS_CSV="$DEFAULT_PLUGINS"
 PLUGINS_DIR="${AGY_PLUGINS_DIR:-$HOME/.gemini/config/plugins}"
-CONFIG_FILE="${AGY_HARNESS_CONFIG:-$HOME/.gemini/config/agy-harness.json}"
-BACKUP_ROOT="$PLUGINS_DIR/.agy-harness-kit-backups"
+CUSTOM_PLUGINS_DIR=0
+[[ -n "${AGY_PLUGINS_DIR:-}" ]] && CUSTOM_PLUGINS_DIR=1
+CONFIG_FILE=""
+BACKUP_ROOT=""
 
 MODE="install"
 LANG_PACK=""
@@ -77,7 +86,7 @@ while [[ $# -gt 0 ]]; do
       ;;
     --plugins-dir)
       PLUGINS_DIR="${2:-}"
-      BACKUP_ROOT="$PLUGINS_DIR/.agy-harness-kit-backups"
+      CUSTOM_PLUGINS_DIR=1
       shift 2
       ;;
     --skip-npm)
@@ -106,6 +115,18 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+while [[ "$PLUGINS_DIR" == */ && "$PLUGINS_DIR" != "/" ]]; do
+  PLUGINS_DIR="${PLUGINS_DIR%/}"
+done
+BACKUP_ROOT="$PLUGINS_DIR/.agy-harness-kit-backups"
+if [[ -n "${AGY_HARNESS_CONFIG:-}" ]]; then
+  CONFIG_FILE="$AGY_HARNESS_CONFIG"
+elif [[ $CUSTOM_PLUGINS_DIR -eq 0 && -n "${AGY_CONFIG_DIR:-}" ]]; then
+  CONFIG_FILE="${AGY_CONFIG_DIR%/}/agy-harness.json"
+else
+  CONFIG_FILE="$(dirname "$PLUGINS_DIR")/agy-harness.json"
+fi
+
 if [[ -n "$LANG_PACK" ]]; then
   case "$LANG_PACK" in
     en|zh-HK|zh-TW|zh-CN|ja|ko|es|de|fr) ;;
@@ -116,7 +137,27 @@ if [[ -n "$LANG_PACK" ]]; then
   esac
 fi
 
-IFS=',' read -r -a SELECTED_PLUGINS <<< "$PLUGINS_CSV"
+if ! command -v python3 >/dev/null 2>&1; then
+  log_err "python3 (3.9+) is required for Antigravity hooks."
+  exit 1
+fi
+if ! python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)' >/dev/null 2>&1; then
+  PY_VER="$(python3 -V 2>&1 || echo 'unknown')"
+  log_err "Python 3.9+ is required (found: $PY_VER). Please upgrade Python and retry."
+  exit 1
+fi
+
+IFS=',' read -r -a _RAW_PLUGINS <<< "$PLUGINS_CSV"
+SELECTED_PLUGINS=()
+for _p in "${_RAW_PLUGINS[@]}"; do
+  _p="${_p#"${_p%%[![:space:]]*}"}"
+  _p="${_p%"${_p##*[![:space:]]}"}"
+  [[ -n "$_p" ]] && SELECTED_PLUGINS+=("$_p")
+done
+if [[ ${#SELECTED_PLUGINS[@]} -eq 0 ]]; then
+  log_err "No valid plugins specified in --plugins"
+  exit 2
+fi
 
 copy_plugin_tree() {
   local src="$1"
@@ -152,9 +193,17 @@ PY
 }
 
 backup_existing_plugins() {
-  local ts
+  local ts bdir suffix
   ts="$(date -u +%Y%m%dT%H%M%SZ)"
-  local bdir="$BACKUP_ROOT/$ts"
+  bdir="$BACKUP_ROOT/$ts"
+  if [[ -e "$bdir" ]]; then
+    bdir="${BACKUP_ROOT}/${ts}-$$"
+    suffix=1
+    while [[ -e "$bdir" ]]; do
+      bdir="${BACKUP_ROOT}/${ts}-$$-${suffix}"
+      suffix=$((suffix + 1))
+    done
+  fi
   local backed=0
   for p in "${SELECTED_PLUGINS[@]}"; do
     [[ -z "$p" ]] && continue
@@ -183,7 +232,7 @@ merge_user_config_lang() {
     log_info "[dry-run] Would set language='$lang' in $CONFIG_FILE (preserving existing keys)"
     return 0
   fi
-  python3 - "$CONFIG_FILE" "$lang" <<'PY'
+  if python3 - "$CONFIG_FILE" "$lang" <<'PY'
 import json, sys
 from pathlib import Path
 cfg_path = Path(sys.argv[1])
@@ -191,16 +240,23 @@ lang = sys.argv[2]
 data = {}
 if cfg_path.is_file():
     try:
-        loaded = json.loads(cfg_path.read_text(encoding="utf-8"))
-        if isinstance(loaded, dict):
-            data = loaded
-    except Exception:
-        pass
+        loaded = json.loads(cfg_path.read_text(encoding="utf-8-sig"))
+    except Exception as exc:
+        print(f"invalid JSON ({exc})", file=sys.stderr)
+        raise SystemExit(3)
+    if not isinstance(loaded, dict):
+        print("top-level JSON value is not an object", file=sys.stderr)
+        raise SystemExit(3)
+    data = loaded
 data["language"] = lang
 cfg_path.parent.mkdir(parents=True, exist_ok=True)
 cfg_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 PY
-  log_ok "Updated language='$lang' in $CONFIG_FILE (existing user overrides preserved)"
+  then
+    log_ok "Updated language='$lang' in $CONFIG_FILE (existing user overrides preserved)"
+  else
+    log_warn "Preserved existing $CONFIG_FILE untouched (corrupt or non-object JSON; fix manually to set language='$lang')"
+  fi
 }
 
 apply_locale_pack() {
@@ -359,17 +415,12 @@ if [[ -n "$PIN_VERSION" ]]; then
   fi
   TEMP_STAGE="$(mktemp -d)"
   log_info "Exporting pinned ref '$PIN_VERSION' via git archive..."
-  git -C "$SCRIPT_DIR" archive "$PIN_VERSION" | tar -x -C "$TEMP_STAGE"
+  git -C "$SCRIPT_DIR" archive -- "$PIN_VERSION" | tar -x -C "$TEMP_STAGE"
   SOURCE_ROOT="$TEMP_STAGE"
 fi
 
 if [[ ! -d "$SOURCE_ROOT/plugins" ]]; then
   log_err "Plugins directory not found at $SOURCE_ROOT/plugins"
-  exit 1
-fi
-
-if ! command -v python3 >/dev/null 2>&1; then
-  log_err "python3 (3.9+) is required for Antigravity hooks."
   exit 1
 fi
 
@@ -437,16 +488,37 @@ for p in "${SELECTED_PLUGINS[@]}"; do
   apply_locale_pack "$src" "$dst" "$EFFECTIVE_LANG"
 
   if [[ "$p" == "context-mode" && $SKIP_NPM -eq 0 ]]; then
-    if command -v npm >/dev/null 2>&1; then
+    node_ok=0
+    node_ver=""
+    if command -v node >/dev/null 2>&1; then
+      node_ver="$(node -p 'process.versions.node' 2>/dev/null || true)"
+      if python3 - "$node_ver" <<'PY' >/dev/null 2>&1
+import sys
+parts = tuple(int(x) for x in sys.argv[1].lstrip("v").split(".")[:3])
+sys.exit(0 if len(parts) >= 3 and parts >= (24, 15, 0) else 1)
+PY
+      then
+        node_ok=1
+      fi
+    fi
+    if [[ $node_ok -ne 1 ]]; then
+      log_warn "Node.js >= 24.15.0 is required for context-mode (found: ${node_ver:-not installed}) — skipped npm install. Install Node.js 24.15+ and run: (cd \"$dst\" && npm ci --no-audit --no-fund)"
+    elif command -v npm >/dev/null 2>&1; then
+      npm_verb="install"
       if [[ $DRY_RUN -eq 1 ]]; then
-        log_info "[dry-run] Would run npm install --no-audit --no-fund in $dst"
+        [[ -f "$src/package-lock.json" ]] && npm_verb="ci"
+        log_info "[dry-run] Would run npm $npm_verb --no-audit --no-fund in $dst"
       else
-        log_info "Installing Node dependencies for context-mode..."
-        (cd "$dst" && npm install --no-audit --no-fund --loglevel=error)
-        log_ok "context-mode Node dependencies ready"
+        [[ -f "$dst/package-lock.json" ]] && npm_verb="ci"
+        log_info "Installing Node dependencies for context-mode (npm $npm_verb)..."
+        if (cd "$dst" && npm "$npm_verb" --no-audit --no-fund --loglevel=error); then
+          log_ok "context-mode Node dependencies ready"
+        else
+          log_warn "npm $npm_verb failed for context-mode (offline or registry error) — continuing install. Retry manually: (cd \"$dst\" && npm $npm_verb --no-audit --no-fund)"
+        fi
       fi
     else
-      log_warn "npm not found in PATH — skipped context-mode Node dependency install (re-run after installing Node.js 24.15+)"
+      log_warn "npm not found in PATH — skipped context-mode Node dependency install (retry: (cd \"$dst\" && npm ci --no-audit --no-fund))"
     fi
   fi
 done
@@ -461,7 +533,7 @@ fi
 
 if [[ $DRY_RUN -eq 0 && $SKIP_DOCTOR -eq 0 && -f "$PLUGINS_DIR/agy-harness/scripts/harness_doctor.py" ]]; then
   log_info "Running post-install Harness Doctor..."
-  if python3 "$PLUGINS_DIR/agy-harness/scripts/harness_doctor.py" --workspace "$PLUGINS_DIR"; then
+  if python3 "$PLUGINS_DIR/agy-harness/scripts/harness_doctor.py" --workspace "$PLUGINS_DIR" --plugins-dir "$PLUGINS_DIR"; then
     log_ok "Harness Doctor passed"
   else
     log_warn "Harness Doctor reported warnings (inspect output above)"

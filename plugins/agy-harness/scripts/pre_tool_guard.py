@@ -34,21 +34,35 @@ for _stream in (sys.stdin, sys.stdout, sys.stderr):
     if hasattr(_stream, "reconfigure"):
         _stream.reconfigure(encoding="utf-8", errors="replace")
 
-from harness_config import HarnessConfig, load_config, tr, translate_verdict
+from harness_config import HarnessConfig, global_config_path, load_config, tr, translate_verdict
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[1]
 PLUGINS_DIR = Path.home() / ".gemini" / "config" / "plugins"
 _ACTIVE_CFG: HarnessConfig = HarnessConfig()
 
-_PROTECTED_PLUGIN_LIST: list[tuple[Path, str]] = [
-    (PLUGINS_DIR / "agy-harness", "global agy-harness plugin"),
-    (PLUGINS_DIR / "context-mode", "global context-mode plugin"),
-    (PLUGINS_DIR / "skill-guard", "global skill-guard plugin"),
-    (PLUGINS_DIR.parent / "agy-harness.json", "global agy-harness user config"),
-]
-if PLUGIN_ROOT.parent.name != "plugins" and PLUGIN_ROOT != (PLUGINS_DIR / "agy-harness"):
-    _PROTECTED_PLUGIN_LIST.insert(0, (PLUGIN_ROOT, "global agy-harness plugin"))
-PROTECTED_PLUGIN_PATHS: tuple[tuple[Path, str], ...] = tuple(_PROTECTED_PLUGIN_LIST)
+
+def _plugins_dir() -> Path:
+    override = os.environ.get("AGY_PLUGINS_DIR", "").strip()
+    return Path(override).expanduser() if override else PLUGINS_DIR
+
+
+def _protected_plugin_paths() -> tuple[tuple[Path, str], ...]:
+    pdir = _plugins_dir()
+    items: list[tuple[Path, str]] = [
+        (pdir / "agy-harness", "global agy-harness plugin"),
+        (pdir / "context-mode", "global context-mode plugin"),
+        (pdir / "skill-guard", "global skill-guard plugin"),
+        (pdir.parent / "agy-harness.json", "global agy-harness user config"),
+    ]
+    gcfg = global_config_path()
+    if gcfg != (pdir.parent / "agy-harness.json"):
+        items.append((gcfg, "global agy-harness user config"))
+    if PLUGIN_ROOT.parent.name != "plugins" and PLUGIN_ROOT != (pdir / "agy-harness"):
+        items.insert(0, (PLUGIN_ROOT, "global agy-harness plugin"))
+    return tuple(items)
+
+
+PROTECTED_PLUGIN_PATHS: tuple[tuple[Path, str], ...] = _protected_plugin_paths()
 
 PROTECTED_EXACT_FILES = {"agents.md", ".agents/hooks.json", ".agents/verify.json"}
 PROTECTED_PREFIXES = ("scripts/agy_hooks/", "scripts/agy_hooks")
@@ -529,7 +543,7 @@ def parse_stdin() -> tuple[dict[str, Any], str]:
 
 def _is_inside_plugins_dir(path: Path) -> bool:
     try:
-        path.resolve().relative_to(PLUGINS_DIR.resolve())
+        path.resolve().relative_to(_plugins_dir().resolve())
         return True
     except Exception:
         return False
@@ -595,7 +609,7 @@ def protected_plugin_hit(path_obj: Path) -> str | None:
         res_low = resolved.as_posix().lower()
     except Exception:
         return None
-    for root, label in PROTECTED_PLUGIN_PATHS:
+    for root, label in _protected_plugin_paths():
         try:
             root_low = root.resolve().as_posix().lower().rstrip("/")
             if res_low == root_low or res_low.startswith(root_low + "/"):
@@ -827,8 +841,48 @@ def _collapse_string_concat(text: str) -> str:
     return collapsed
 
 
+_WRAPPER_VAL_FLAGS: dict[str, frozenset[str]] = {
+    "sudo": frozenset({"-u", "-g", "-h", "-C", "-p", "-r", "-t", "-U", "--user", "--group", "--host", "--close-from", "--prompt", "--role", "--type", "--other-user", "--chdir"}),
+    "env": frozenset({"-u", "-C", "-S", "--unset", "--chdir", "--split-string"}),
+    "command": frozenset(),
+    "exec": frozenset({"-a"}),
+}
+
+
+def _cmd_basename(tok: str) -> str:
+    return re.split(r"[/\\]", tok)[-1].lstrip("\\").lower()
+
+
+def _skip_command_wrappers(tokens: list[str]) -> int:
+    idx = 0
+    n = len(tokens)
+    while idx < n:
+        tok = tokens[idx]
+        base = _cmd_basename(tok)
+        if base in _WRAPPER_VAL_FLAGS:
+            val_flags = _WRAPPER_VAL_FLAGS[base]
+            idx += 1
+            while idx < n:
+                ftok = tokens[idx]
+                if ftok == "--":
+                    idx += 1
+                    break
+                if not ftok.startswith("-") or ftok == "-":
+                    break
+                if ftok in val_flags or (base == "sudo" and re.fullmatch(r"-[EHPSbiknsvA]+[ughCprtU]", ftok)):
+                    idx += 2
+                    continue
+                idx += 1
+            continue
+        if "=" in tok and not tok.startswith("-") and tok.split("=", 1)[0].isidentifier():
+            idx += 1
+            continue
+        break
+    return idx
+
+
 def _expand_simple_shell_vars(command: str) -> str:
-    """Resolve simple local shell/PowerShell variable assignments (e.g. `f=~/.ssh/id_rsa; cat $f`, `d=/; rm -rf $d`)."""
+    """Resolve simple local shell/PowerShell variable assignments (up to 3 passes for chained vars)."""
     if "=" not in command or "$" not in command:
         return command
     protected_env = {"HOME", "USER", "PATH", "PWD", "SHELL", "TMPDIR", "USERPROFILE"}
@@ -849,6 +903,20 @@ def _expand_simple_shell_vars(command: str) -> str:
             var_map[k] = v
     if not var_map:
         return command
+    for _ in range(3):
+        changed = False
+        for vk, vv in list(var_map.items()):
+            if "$" not in vv:
+                continue
+            new_vv = vv
+            for rk, rv in var_map.items():
+                if rk != vk:
+                    new_vv = re.sub(rf"\$\{{{re.escape(rk)}\}}|\${re.escape(rk)}\b", lambda _m, val=rv: val, new_vv)
+            if new_vv != vv:
+                var_map[vk] = new_vv
+                changed = True
+        if not changed:
+            break
     expanded = command
     for k, v in var_map.items():
         expanded = re.sub(rf"\$\{{{re.escape(k)}\}}|\${re.escape(k)}\b", lambda _m, val=v: val, expanded)
@@ -928,19 +996,24 @@ def _deobfuscate_polyglot_candidates(command: str) -> list[str]:
 
 
 def _extract_polyglot_shell_calls(command: str) -> list[str]:
-    if not any(k in command for k in ("os.system", "os.popen", "subprocess.", "execSync", "spawnSync")):
+    if not any(k in command for k in ("os.system", "os.popen", "subprocess.", "execSync", "spawnSync", "execFile", "exec(", "spawn(")):
         return []
     inners: list[str] = []
-    for m in re.finditer(r"os\.(?:system|popen)\s*\(\s*(['\"])(.*?)\1", command):
+    for m in re.finditer(r"os\.(?:system|popen)\s*\(\s*(\\?['\"])(.*?)\1", command):
         inners.append(m.group(2))
     for m in re.finditer(r"subprocess\.(?:run|call|Popen|check_output|check_call)\s*\(\s*\[([^\]]+)\]", command):
-        toks = [t.strip().strip("\"'") for t in m.group(1).split(",") if t.strip()]
+        toks = [t.strip().strip("\"'\\") for t in m.group(1).split(",") if t.strip()]
         if toks:
             inners.append(" ".join(toks))
-    for m in re.finditer(r"subprocess\.(?:run|call|Popen|check_output|check_call)\s*\(\s*(['\"])(.*?)\1", command):
+    for m in re.finditer(r"subprocess\.(?:run|call|Popen|check_output|check_call)\s*\(\s*(\\?['\"])(.*?)\1", command):
         inners.append(m.group(2))
-    for m in re.finditer(r"(?:execSync|spawnSync)\s*\(\s*(['\"])(.*?)\1", command):
+    for m in re.finditer(r"\b(?:execSync|execFileSync|execFile|exec|spawnSync|spawn)\s*\(\s*(\\?['\"`])(.*?)\1", command):
         inners.append(m.group(2))
+    for m in re.finditer(r"\b(?:execFileSync|execFile|spawnSync|spawn)\s*\(\s*(\\?['\"])([^'\"\n]+)\1\s*,\s*\[([^\]]+)\]", command):
+        cmd_tok = m.group(2).rstrip("\\")
+        arg_toks = [t.strip().strip("\"'\\") for t in m.group(3).split(",") if t.strip()]
+        if cmd_tok:
+            inners.append(" ".join([cmd_tok, *arg_toks]))
     return inners
 
 
@@ -950,7 +1023,7 @@ _SECRET_FAST_KEYWORDS = (
     ".git-credentials", "credentials.json", "mcp_config.json", "config.json",
     ".conf", "file://", "%2e", "%5f", "%2f",
     "chr(", "b64decode", "buffer.from", "atob(", "frombase64string", "fromhex(",
-    "powershell", "pwsh", "cmd ", "cmd.exe", "''", '""', "\\_",
+    "powershell", "pwsh", "cmd ", "cmd.exe", "''", '""', "\\",
 )
 
 
@@ -959,12 +1032,31 @@ def _might_contain_secret_target(low: str) -> bool:
         return True
     if ("+" in low or ".join(" in low) and any(r in low for r in ("open(", "read", "path", "load_dotenv", "get-content")):
         return True
-    if ('"' in low or "'" in low) and any(c in low for c in ("cat ", "head ", "tail ", "less ", "more ", "cp ", "tar ", "base64 ", "xxd ", "grep ", "rg ", "xargs ")):
+    if ('"' in low or "'" in low) and any(
+        c in low
+        for c in (
+            "cat ", "head ", "tail ", "less ", "more ", "cp ", "tar ",
+            "base64 ", "xxd ", "grep ", "rg ", "xargs ",
+            "sed ", "awk ", "perl ", "source ",
+        )
+    ):
         return True
+    if _ACTIVE_CFG.extra_secret_filenames:
+        for raw_pat in _ACTIVE_CFG.extra_secret_filenames:
+            pat = raw_pat[5:].strip() if raw_pat.startswith("deny:") else (raw_pat[4:].strip() if raw_pat.startswith("ask:") else raw_pat)
+            if not pat:
+                continue
+            base = pat.rsplit("/", 1)[-1]
+            if any(ch in base for ch in ("*", "?", "[")):
+                stems = [s for s in re.split(r"[*?\[\]]+", base) if len(s) >= 2]
+                if not stems or any(s in low for s in stems):
+                    return True
+            elif base in low:
+                return True
     return False
 
 
-def find_secret_read_in_command(command: str) -> tuple[str, str] | None:
+def find_secret_read_in_command(command: str, *, _pre_expanded: bool = False) -> tuple[str, str] | None:
     if os.environ.get("AGY_ALLOW_SECRET_READ") == "1":
         return None
     low = command.lower()
@@ -972,9 +1064,10 @@ def find_secret_read_in_command(command: str) -> tuple[str, str] | None:
         return None
 
     # Expand simple local shell variables (`f=~/.ssh/id_rsa; cat $f`) before segment inspection
-    expanded_cmd = _expand_simple_shell_vars(command)
-    if expanded_cmd != command:
-        command = expanded_cmd
+    if not _pre_expanded:
+        expanded_cmd = _expand_simple_shell_vars(command)
+        if expanded_cmd != command:
+            command = expanded_cmd
 
     best: tuple[str, str] | None = None
 
@@ -989,10 +1082,11 @@ def find_secret_read_in_command(command: str) -> tuple[str, str] | None:
             best = hit
         return None
 
-    for inner_sh in _extract_shell_wrapper_inners(command):
-        inner_hit = find_secret_read_in_command(inner_sh)
-        if inner_hit:
-            return inner_hit
+    if not _pre_expanded:
+        for inner_sh in _extract_shell_wrapper_inners(command):
+            inner_hit = find_secret_read_in_command(inner_sh)
+            if inner_hit:
+                return inner_hit
 
     if re.search(_POLYGLOT_READ_HINTS_PAT, command, re.IGNORECASE):
         for surface in [command, *_deobfuscate_polyglot_candidates(command)]:
@@ -1024,16 +1118,10 @@ def find_secret_read_in_command(command: str) -> tuple[str, str] | None:
         tokens = _tokenize_shell_segment(seg)
         if not tokens:
             continue
-        idx = 0
-        while idx < len(tokens):
-            tok = tokens[idx]
-            if tok in ("sudo", "env", "command") or ("=" in tok and not tok.startswith("-") and tok.split("=", 1)[0].isidentifier()):
-                idx += 1
-                continue
-            break
+        idx = _skip_command_wrappers(tokens)
         if idx >= len(tokens):
             continue
-        cmd_base = re.split(r"[/\\]", tokens[idx])[-1].lower()
+        cmd_base = _cmd_basename(tokens[idx])
         rest = tokens[idx + 1 :]
 
         if has_xargs_reader and cmd_base in ("echo", "printf", "ls", "xargs"):
@@ -1071,12 +1159,21 @@ def find_secret_read_in_command(command: str) -> tuple[str, str] | None:
                         return hard
             continue
         if cmd_base in SHELL_READ_CMDS:
+            _val_flags_by_cmd = {
+                "head": ("-n", "-c", "--lines", "--bytes"),
+                "tail": ("-n", "-c", "--lines", "--bytes"),
+                "sed": ("-e", "-f", "--expression", "--file"),
+                "awk": ("-f", "-v", "-F", "--file", "--assign"),
+                "gc": ("-totalcount", "-tail", "-head", "-encoding"),
+                "get-content": ("-totalcount", "-tail", "-head", "-encoding"),
+            }
+            cmd_val_flags = _val_flags_by_cmd.get(cmd_base, ())
             skip_next = False
             for arg in rest:
                 if skip_next:
                     skip_next = False
                     continue
-                if arg.lower() in ("-n", "-c", "-e", "-f", "-v", "-t", "-totalcount", "-tail", "-head", "-encoding") and cmd_base in ("head", "tail", "sed", "awk", "gc", "get-content"):
+                if cmd_val_flags and arg.lower() in cmd_val_flags:
                     skip_next = True
                     continue
                 if arg.startswith("-"):
@@ -1222,21 +1319,30 @@ def find_env_dump_in_command(command: str) -> str | None:
     return None
 
 
-def _extract_git_push_targets(norm_cmd: str) -> tuple[str | None, list[tuple[str, str | None]]]:
-    """Parse `git ... push [opts] [<remote> [<refspec>...]]` into (remote, [(src_ref, dst_ref), ...])."""
+def _extract_git_push_context(norm_cmd: str) -> tuple[list[str], str | None, list[tuple[str, str | None]]] | None:
+    """Parse `git [-C dir]... push [opts] [<remote> [<refspec>...]]` into (c_dirs, remote, [(src, dst), ...]), or None."""
     val_flags = {"-o", "--push-option", "--repo", "--receive-pack", "--exec"}
     for seg in re.split(r"[;\n|&]+", norm_cmd):
         toks = _tokenize_shell_segment(seg.strip())
         if not toks:
             continue
-        i = 0
-        while i < len(toks) and (toks[i] in ("sudo", "env", "command") or ("=" in toks[i] and not toks[i].startswith("-"))):
-            i += 1
-        if i >= len(toks) or re.split(r"[/\\]", toks[i])[-1].lower() not in ("git", "git.exe"):
+        i = _skip_command_wrappers(toks)
+        if i >= len(toks) or _cmd_basename(toks[i]) not in ("git", "git.exe"):
             continue
         i += 1
+        c_dirs: list[str] = []
         while i < len(toks) and toks[i].startswith("-"):
-            i += 2 if toks[i] in ("-C", "-c", "--git-dir", "--work-tree") else 1
+            t = toks[i]
+            if t == "-C" and i + 1 < len(toks):
+                c_dirs.append(toks[i + 1])
+                i += 2
+            elif t.startswith("-C") and len(t) > 2:
+                c_dirs.append(t[2:])
+                i += 1
+            elif t in ("-c", "--git-dir", "--work-tree"):
+                i += 2
+            else:
+                i += 1
         if i >= len(toks) or toks[i].lower() != "push":
             continue
         pos: list[str] = []
@@ -1261,9 +1367,9 @@ def _extract_git_push_targets(norm_cmd: str) -> tuple[str | None, list[tuple[str
             j += 1
         remote = pos[0] if pos else None
         if push_all:
-            return remote, [("__ALL_BRANCHES__", None)]
+            return c_dirs, remote, [("__ALL_BRANCHES__", None)]
         if len(pos) < 2:
-            return remote, [("HEAD", None)]
+            return c_dirs, remote, [("HEAD", None)]
         targets: list[tuple[str, str | None]] = []
         for rs in pos[1:]:
             rs_clean = rs.lstrip("+")
@@ -1273,8 +1379,16 @@ def _extract_git_push_targets(norm_cmd: str) -> tuple[str | None, list[tuple[str
                     targets.append((src.strip(), dst.strip() or None))
             elif rs_clean:
                 targets.append((rs_clean, rs_clean))
-        return remote, targets
-    return None, [("HEAD", None)]
+        return c_dirs, remote, targets
+    return None
+
+
+def _extract_git_push_targets(norm_cmd: str) -> tuple[str | None, list[tuple[str, str | None]]]:
+    ctx = _extract_git_push_context(norm_cmd)
+    if ctx is None:
+        return None, [("HEAD", None)]
+    _, remote, targets = ctx
+    return remote, targets
 
 
 def _get_unpushed_diff(git_bin: str, target_root: Path, remote: str | None = None, targets: list[tuple[str, str | None]] | None = None) -> str:
@@ -1334,35 +1448,65 @@ def _get_unpushed_diff(git_bin: str, target_root: Path, remote: str | None = Non
     return "\n".join(chunks)
 
 
-def _resolve_git_push_repo(norm_cmd: str, target_root: Path | None) -> Path | None:
-    """Honor `git -C <dir> push` (quoted or unquoted) instead of only checking cwd."""
-    m_c = re.search(r"\bgit\s+-C\s+(\"([^\"]+)\"|'([^']+)'|(\S+))", norm_cmd)
-    if m_c:
-        raw_dir = m_c.group(2) or m_c.group(3) or m_c.group(4) or ""
-        if raw_dir:
-            p = Path(raw_dir).expanduser()
-            if not p.is_absolute() and target_root is not None:
-                p = target_root / p
-            if p.is_dir():
-                return p.resolve()
-    return target_root
+def _resolve_git_push_repo(
+    norm_cmd: str,
+    target_root: Path | None,
+    c_dirs: list[str] | None = None,
+    git_bin: str | None = None,
+) -> Path | None:
+    """Honor `git -C <dir> push` from the actual push segment & monorepo subdirs."""
+    import subprocess
+
+    base = target_root
+    if c_dirs is None:
+        ctx = _extract_git_push_context(norm_cmd)
+        dirs = ctx[0] if ctx is not None else []
+    else:
+        dirs = c_dirs
+    for raw_dir in dirs:
+        p = Path(raw_dir).expanduser()
+        base = (base / p) if (not p.is_absolute() and base is not None) else p
+    if base is None or not base.is_dir():
+        return None
+    resolved = base.resolve()
+    if (resolved / ".git").exists():
+        return resolved
+    if git_bin:
+        try:
+            proc = subprocess.run(
+                [git_bin, "rev-parse", "--show-toplevel"],
+                cwd=str(resolved),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=2,
+            )
+            if proc.returncode == 0 and proc.stdout.strip():
+                top = Path(proc.stdout.strip())
+                if top.is_dir():
+                    return top.resolve()
+        except Exception:
+            pass
+    return None
 
 
 def _check_git_push_preflight(norm_cmd: str, target_root: Path | None) -> tuple[str, str] | None:
     """CodeMender-lite: fast stdlib scan of unpushed commits before `git push` leaves the machine."""
     if os.environ.get("AGY_ALLOW_PUSH_SCAN") == "1":
         return None
-    if not re.search(_GIT_PREFIX + r"\s+push\b", norm_cmd):
-        return None
-    push_root = _resolve_git_push_repo(norm_cmd, target_root)
-    if push_root is None or not (push_root / ".git").exists():
+    ctx = _extract_git_push_context(norm_cmd)
+    if ctx is None:
         return None
     import shutil
 
     git_bin = shutil.which("git")
     if not git_bin:
         return None
-    remote, targets = _extract_git_push_targets(norm_cmd)
+    c_dirs, remote, targets = ctx
+    push_root = _resolve_git_push_repo(norm_cmd, target_root, c_dirs=c_dirs, git_bin=git_bin)
+    if push_root is None:
+        return None
     diff_out = _get_unpushed_diff(git_bin, push_root, remote=remote, targets=targets)
     if not diff_out:
         return None
@@ -1645,16 +1789,10 @@ def find_untrusted_instruction_read_in_command(command: str, target_root: Path |
         tokens = _tokenize_shell_segment(seg)
         if not tokens:
             continue
-        idx = 0
-        while idx < len(tokens):
-            tok = tokens[idx]
-            if tok in ("sudo", "env", "command") or ("=" in tok and not tok.startswith("-") and tok.split("=", 1)[0].isidentifier()):
-                idx += 1
-                continue
-            break
+        idx = _skip_command_wrappers(tokens)
         if idx >= len(tokens):
             continue
-        cmd_base = re.split(r"[/\\]", tokens[idx])[-1].lower()
+        cmd_base = _cmd_basename(tokens[idx])
         rest = tokens[idx + 1 :]
         if cmd_base in SHELL_READ_CMDS or cmd_base in SHELL_SEARCH_CMDS:
             for arg in rest:
@@ -1692,6 +1830,8 @@ def check_command(command: str, check_shell_tamper: bool = True, target_root: Pa
             )
 
     norm_cmd = re.sub(r"`([A-Za-z])", r"\1", command) if "`" in command else command
+    if "\\" in norm_cmd and not re.search(r"[A-Za-z]:\\", norm_cmd):
+        norm_cmd = re.sub(r"(^|[;&|()\s])\\([A-Za-z])", r"\1\2", norm_cmd)
     expanded_cmd = _expand_simple_shell_vars(norm_cmd)
     if expanded_cmd != norm_cmd:
         norm_cmd = expanded_cmd
@@ -1791,7 +1931,7 @@ def check_command(command: str, check_shell_tamper: bool = True, target_root: Pa
             "secret_read_deny",
         )
 
-    secret_hit = find_secret_read_in_command(norm_cmd)
+    secret_hit = find_secret_read_in_command(norm_cmd, _pre_expanded=True)
     if secret_hit:
         return _verdict(
             secret_hit[0],
@@ -1891,7 +2031,14 @@ def check_mcp_tool(tool_name: str, args: dict[str, Any], target_root: Path | Non
         try:
             raw_mcp_args = json.loads(raw_mcp_args)
         except json.JSONDecodeError:
-            return None
+            return _verdict(
+                "force_ask",
+                _msg(
+                    f"[agy-harness MCP guard] Malformed JSON in `{mcp_tool}` Arguments; explicit user approval is required.",
+                    f"[agy-harness MCP 保護] `{mcp_tool}` 嘅 Arguments 含無效 JSON；必須經用戶明確批准先可放行。",
+                ),
+                "mcp_malformed_args",
+            )
     if not isinstance(raw_mcp_args, dict):
         return None
 
@@ -2277,7 +2424,8 @@ def _check_sibling_context_mode(payload: dict[str, Any], tool_name: str) -> dict
         return None
     if os.environ.get("AGY_DISABLE_COMBINED_CTX_HOOK") == "1":
         return None
-    plugins_dir = PLUGIN_ROOT.parent
+    override_pdir = os.environ.get("AGY_PLUGINS_DIR", "").strip()
+    plugins_dir = Path(override_pdir).expanduser() if override_pdir else PLUGIN_ROOT.parent
     ctx_dir = plugins_dir / "context-mode"
     hook_path = ctx_dir / "scripts" / "context_mode_hook.py"
     if not hook_path.is_file() or ctx_dir.is_symlink() or hook_path.is_symlink():

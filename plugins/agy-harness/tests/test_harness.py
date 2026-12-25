@@ -1465,9 +1465,9 @@ def main() -> int:
         npm_args_txt = npm_log.read_text(encoding="utf-8").strip() if npm_log.is_file() else ""
         perm_ok = True if os.name == "nt" else os.access(non_exec, os.X_OK)
         check(
-            "v3.7.0 doctor --fix: rebuilds FTS5 KB, runs context-mode npm ci & repairs script +x in temp home",
+            "v3.7.0 doctor --fix: verifies in-memory FTS5 KB (preserves user .sqlite), runs npm ci & repairs +x",
             fix_map.get("kb_fts5_rebuild", {}).get("ok") is True
-            and not stale_db.exists()
+            and stale_db.exists()
             and fix_map.get("context_mode_npm_ci", {}).get("ok") is True
             and "ci" in npm_args_txt
             and (iso_ctx / "node_modules").is_dir()
@@ -1788,6 +1788,166 @@ def main() -> int:
         if tpkg.is_file():
             scripts = json.loads(tpkg.read_text(encoding="utf-8")).get("scripts", {})
             check(f"template {tpl}: declares npm run verify", "verify" in scripts and "typecheck" in scripts, str(scripts))
+
+    # 11. Red-team audit regressions (wrappers, backslash cmd, pre-filter, chained vars, JS exec, MCP JSON, Stop paths/diff/Compose v2, 1M window/cache)
+    audit_cases = [
+        ("run_command", {"CommandLine": "sudo -u root cat ~/.ssh/id_rsa"}, "deny"),
+        ("run_command", {"CommandLine": "env -i cat ~/.ssh/id_rsa"}, "deny"),
+        ("run_command", {"CommandLine": "command -p cat ~/.ssh/id_rsa"}, "deny"),
+        ("run_command", {"CommandLine": "exec -a reader cat ~/.ssh/id_rsa"}, "deny"),
+        ("run_command", {"CommandLine": r"\rm -rf /"}, "deny"),
+        ("run_command", {"CommandLine": r"\find ~ -delete"}, "deny"),
+        ("run_command", {"CommandLine": r"\sh -c 'rm -rf /'"}, "deny"),
+        ("run_command", {"CommandLine": 'sed -n p .e"n"v'}, "force_ask"),
+        ("run_command", {"CommandLine": 'sed -n p ~/."s"sh/i"d"_rsa'}, "deny"),
+        ("run_command", {"CommandLine": r"cat .\env"}, "force_ask"),
+        ("run_command", {"CommandLine": "p=/; q=$p; rm -rf $q"}, "deny"),
+        ("run_command", {"CommandLine": 'node -e "require(\\"child_process\\").exec(\\"rm -rf /\\")"'}, "deny"),
+        ("run_command", {"CommandLine": "node -e 'require(\"child_process\").execFile(\"rm\", [\"-rf\", \"/\"])'"}, "deny"),
+        ("run_command", {"CommandLine": "node -e 'require(\"child_process\").spawn(\"cat\", [\"~/.ssh/id_rsa\"])'"}, "deny"),
+        ("call_mcp_tool", {"ToolName": "ctx_execute", "Arguments": "{malformed json"}, "force_ask"),
+    ]
+    for tool, args, want in audit_cases:
+        got = guard(tool, args)
+        label = args.get("CommandLine") or args.get("Arguments") or args.get("ToolName")
+        check(f"audit guard {want:9s} {tool}: {str(label)[:64]}", got == want, f"got={got}")
+
+    with tempfile.TemporaryDirectory() as aud_tmp:
+        aud = Path(aud_tmp)
+
+        # extra_secret_filenames pre-filter works for run_command (cat secrets.yaml)
+        sec_ws = aud / "sec_ws"
+        sec_ws.mkdir()
+        (sec_ws / ".agy-harness.json").write_text(
+            json.dumps({"extra_secret_filenames": ["secrets.yaml"]}),
+            encoding="utf-8",
+        )
+        r_esf_cmd = run(
+            "pre_tool_guard.py",
+            {"cwd": str(sec_ws), "workspacePaths": [str(sec_ws)], "toolCall": {"name": "run_command", "args": {"CommandLine": "cat secrets.yaml"}}},
+        )
+        check("audit pre-filter: extra_secret_filenames catches `cat secrets.yaml`", r_esf_cmd.get("decision") == "force_ask", f"r={r_esf_cmd}")
+
+        # Chained `git -C repo1 status && git -C repo2 push` scans repo2 (and monorepo subdir)
+        g_origin = aud / "g_origin.git"
+        subprocess.run(["git", "init", "--bare", "-q", str(g_origin)], check=True)
+        repo1 = aud / "repo1"
+        repo2 = aud / "repo2"
+        for rp in (repo1, repo2):
+            rp.mkdir()
+            subprocess.run(["git", "init", "-q", "-b", "main"], cwd=str(rp), check=True)
+            subprocess.run(["git", "config", "user.email", "t@example.com"], cwd=str(rp), check=True)
+            subprocess.run(["git", "config", "user.name", "t"], cwd=str(rp), check=True)
+            subprocess.run(["git", "remote", "add", "origin", str(g_origin)], cwd=str(rp), check=True)
+            (rp / "ok.txt").write_text("ok\n", encoding="utf-8")
+            subprocess.run(["git", "add", "."], cwd=str(rp), check=True)
+            subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=str(rp), check=True)
+        (repo2 / "sub").mkdir()
+        live_gh2 = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4"
+        (repo2 / "sub" / "secret.py").write_text(f'K = "{live_gh2}"\n', encoding="utf-8")
+        subprocess.run(["git", "add", "."], cwd=str(repo2), check=True)
+        subprocess.run(["git", "commit", "-q", "-m", "leak"], cwd=str(repo2), check=True)
+        r_chain_push = run(
+            "pre_tool_guard.py",
+            {"cwd": str(aud), "workspacePaths": [str(aud)], "toolCall": {"name": "run_command", "args": {"CommandLine": f"git -C {repo1} status && git -C {repo2 / 'sub'} push origin main"}}},
+        )
+        check("audit git-push: chained `git -C repo1 status && git -C repo2/sub push` catches leak in repo2", r_chain_push.get("decision") == "deny", f"r={r_chain_push}")
+
+        # Project under ~/build/app is NOT silently skipped by Stop verification
+        build_app = aud / "build" / "app"
+        build_app.mkdir(parents=True)
+        subprocess.run(["git", "init", "-q"], cwd=str(build_app), check=True)
+        (build_app / "broken.py").write_text("def bad(:\n    pass\n", encoding="utf-8")
+        r_build = run("stop_verify.py", {"cwd": str(build_app), "workspacePaths": [str(build_app)], "terminationReason": "NO_TOOL_CALL"})
+        check("audit stop_verify: project under build/app catches broken.py (not skipped)", r_build.get("decision") == "continue" and "broken.py" in r_build.get("reason", ""), f"r={r_build}")
+
+        # >200KB leading generated file in diff still catches test-skip in next file, AND user repo tests/test_harness.py is NOT skipped
+        big_ws = aud / "big_ws"
+        (big_ws / "tests").mkdir(parents=True)
+        subprocess.run(["git", "init", "-q"], cwd=str(big_ws), check=True)
+        subprocess.run(["git", "config", "user.email", "t@example.com"], cwd=str(big_ws), check=True)
+        subprocess.run(["git", "config", "user.name", "t"], cwd=str(big_ws), check=True)
+        (big_ws / "aaa_generated.ts").write_text("export const x = 0;\n", encoding="utf-8")
+        (big_ws / "tests" / "test_harness.py").write_text("def test_ok():\n    assert 1 == 1\n", encoding="utf-8")
+        subprocess.run(["git", "add", "."], cwd=str(big_ws), check=True)
+        subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=str(big_ws), check=True)
+        (big_ws / "aaa_generated.ts").write_text("".join(f"export const v{i} = {i};\n" for i in range(9500)), encoding="utf-8")
+        (big_ws / "tests" / "test_harness.py").write_text("import pytest\n@pytest.mark.skip\ndef test_ok():\n    assert 1 == 1\n", encoding="utf-8")
+        r_big = run("stop_verify.py", {"cwd": str(big_ws), "workspacePaths": [str(big_ws)], "terminationReason": "NO_TOOL_CALL"})
+        check(
+            "audit stop_verify: >200KB leading generated diff still catches mark.skip in user repo tests/test_harness.py",
+            r_big.get("decision") == "continue" and "test_harness.py" in r_big.get("reason", ""),
+            f"r={r_big}",
+        )
+
+        # Non-ASCII & arrow/space filenames in Stop check
+        uni_ws = aud / "uni_ws"
+        uni_ws.mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=str(uni_ws), check=True)
+        (uni_ws / "測試 -> 檔案.py").write_text("def broken(:\n    pass\n", encoding="utf-8")
+        r_uni = run("stop_verify.py", {"cwd": str(uni_ws), "workspacePaths": [str(uni_ws)], "terminationReason": "NO_TOOL_CALL"})
+        check("audit stop_verify: non-ASCII & arrow filename caught cleanly", r_uni.get("decision") == "continue" and "測試 -> 檔案.py" in r_uni.get("reason", ""), f"r={r_uni}")
+
+        # Compose v2 deploy.resources.limits + '#' inside quotes + :ro /etc/localtime mount allowed
+        comp_ws = aud / "comp_ws"
+        comp_ws.mkdir()
+        (comp_ws / "docker-compose.sandbox.yml").write_text(
+            "services:\n"
+            "  sandbox:\n"
+            '    image: "alpine:3.20"\n'
+            '    user: "1000:1000"\n'
+            "    cap_drop:\n"
+            "      - ALL\n"
+            "    security_opt:\n"
+            "      - no-new-privileges:true\n"
+            "    environment:\n"
+            '      - LABEL="foo#bar"\n'
+            "    volumes:\n"
+            "      - /etc/localtime:/etc/localtime:ro\n"
+            "    deploy:\n"
+            "      resources:\n"
+            "        limits:\n"
+            '          cpus: "1.0"\n'
+            "          memory: 512M\n",
+            encoding="utf-8",
+        )
+        comp_art = aud / "comp_art"
+        c_mark = scoped_dirty_marker(comp_art, comp_ws)
+        c_mark.parent.mkdir(parents=True, exist_ok=True)
+        c_mark.write_text("1\n", encoding="utf-8")
+        r_comp = run("stop_verify.py", {"cwd": str(comp_ws), "workspacePaths": [str(comp_ws)], "artifactDirectoryPath": str(comp_art), "terminationReason": "NO_TOOL_CALL"})
+        check("audit stop_verify: Compose v2 deploy.resources.limits + quoted # + :ro /etc/localtime allowed", r_comp.get("decision") == "allow", f"r={r_comp}")
+
+        # session_context: explicit 1M window config uses 160K/240K, warn<=crit clamp, and cache hit + append delta
+        sc_cfg = aud / "sc_1m_cfg.json"
+        sc_cfg.write_text(json.dumps({"context_window_tokens": 1_000_000}), encoding="utf-8")
+        tx_1m = aud / "tx_1m.jsonl"
+        tx_1m.write_text(json.dumps({"type": "PLANNER_RESPONSE", "input_tokens": 10_000, "cache_read_tokens": 155_000}) + "\n", encoding="utf-8")
+        sc_art = aud / "sc_art"
+        r_1m_cfg = run(
+            "session_context.py",
+            {"conversationId": "c-1m-cfg", "invocationNum": 0, "transcriptPath": str(tx_1m), "artifactDirectoryPath": str(sc_art)},
+            "--pre-invocation",
+            env_overrides={"AGY_HARNESS_CONFIG": str(sc_cfg)},
+        )
+        sm_1m_cfg = (r_1m_cfg.get("injectSteps") or [{}])[0].get("systemMessage", {}).get("systemMessage", "")
+        # Append /compact + 50K -> incremental delta resets cleanly; warn>crit config clamps crit>=warn (warn=300K, crit=200K -> 260K stays silent!)
+        with tx_1m.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"type": "USER_INPUT", "content": "<USER_REQUEST>\n/compact\n</USER_REQUEST>"}) + "\n")
+            fh.write(json.dumps({"type": "PLANNER_RESPONSE", "input_tokens": 50_000, "cache_read_tokens": 210_000}) + "\n")
+        sc_clamp_cfg = aud / "sc_clamp_cfg.json"
+        sc_clamp_cfg.write_text(json.dumps({"context_window_tokens": 1_000_000, "context_warn_tokens": 300_000, "context_crit_tokens": 200_000}), encoding="utf-8")
+        r_clamp = run(
+            "session_context.py",
+            {"conversationId": "c-1m-cfg", "invocationNum": 0, "transcriptPath": str(tx_1m), "artifactDirectoryPath": str(sc_art)},
+            "--pre-invocation",
+            env_overrides={"AGY_HARNESS_CONFIG": str(sc_clamp_cfg)},
+        )
+        check(
+            "audit session_context: explicit 1M window uses 160K warn, /compact delta + warn<=crit clamp honored",
+            "165K tokens" in sm_1m_cfg and r_clamp == {},
+            f"r_1m={r_1m_cfg} r_clamp={r_clamp}",
+        )
 
     print(f"\nTOTAL FAILS: {fails} / {total}")
     return 1 if fails else 0

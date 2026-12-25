@@ -23,7 +23,7 @@ This project adheres to [Semantic Versioning](https://semver.org/).
   - Added external `plugins/agy-harness/locales/messages/<lang>.json` catalogs lazy-loaded by `harness_config.py` only when `language != "en"` (zero disk read on English default, automatic fallback to English, zero hardcoding of 9 languages inside `pre_tool_guard.py`).
 - **Pain-driven `README.md`**: Led with the 3 real fears (`skill-guard` vs LeaderboardCoup as zero-friction entry point, zero `.env`/key leaks, zero deleted-test shortcuts) and added the 9-language support table.
 - **Test-suite discoverability & fixture fix**:
-  - Added `unittest.TestCase` wrappers in `test_harness.py` and `test_context_mode_hook.py` so `python3 -m unittest discover` executes all assertions, and moved `test_harness.py` line 192's synthetic `stop_verify.py` allow fixture out of `WS` so `harness_doctor.py` passes cleanly when executed from inside `~/.gemini/config/plugins/`.
+  - Added `unittest.TestCase` wrappers in `test_harness.py` and `test_context_mode_hook.py` so `python3 -m unittest discover` executes all assertions, and moved `test_harness.py` line 196's synthetic `stop_verify.py` allow fixture out of `WS` so `harness_doctor.py` passes cleanly when executed from inside `~/.gemini/config/plugins/`.
 
 ## [3.7.1] - 2026-12-25
 

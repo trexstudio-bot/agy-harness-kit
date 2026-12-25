@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -16,7 +17,7 @@ for _stream in (sys.stdin, sys.stdout, sys.stderr):
 HOOK_SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "context_mode_hook.py"
 
 
-def run_hook(payload: dict) -> dict:
+def run_hook(payload: dict, env: dict[str, str] | None = None) -> dict:
     proc = subprocess.run(
         [sys.executable, str(HOOK_SCRIPT)],
         input=json.dumps(payload),
@@ -25,6 +26,7 @@ def run_hook(payload: dict) -> dict:
         errors="replace",
         capture_output=True,
         check=True,
+        env=env,
     )
     return json.loads(proc.stdout.strip())
 
@@ -81,7 +83,13 @@ def main() -> int:
             ("overwrite unbounded docker logs", {"toolCall": {"name": "run_command", "args": {"CommandLine": "docker compose logs app"}}}, ("allow", "docker compose logs --tail 100 app")),
             ("overwrite multi-file docker compose logs", {"toolCall": {"name": "run_command", "args": {"CommandLine": "docker compose -f a.yml -f b.yml logs app"}}}, ("allow", "docker compose -f a.yml -f b.yml logs --tail 100 app")),
             ("allow multi-file docker compose logs with --tail", {"toolCall": {"name": "run_command", "args": {"CommandLine": "docker compose -f a.yml -f b.yml logs --tail=50 app"}}}, "allow"),
-            ("overwrite unbounded tree", {"toolCall": {"name": "run_command", "args": {"CommandLine": "tree src/"}}}, ("allow", "tree -L 3 src/")),
+            ("overwrite unbounded tree", {"toolCall": {"name": "run_command", "args": {"CommandLine": "tree src/"}}}, "deny" if os.name == "nt" else ("allow", "tree -L 3 src/")),
+            # Windows tree /f & backslash quote-escape regressions
+            ("tree /f not rewritten to -L 3", {"toolCall": {"name": "run_command", "args": {"CommandLine": "tree /f"}}}, "deny"),
+            ("tree /F src not rewritten to -L 3", {"toolCall": {"name": "run_command", "args": {"CommandLine": "tree /F src/"}}}, "deny"),
+            ("allow PowerShell bypass prefix", {"toolCall": {"name": "run_command", "args": {"CommandLine": "$env:CTX_HOOK_BYPASS='1'; git log"}}}, "allow"),
+            ("Windows backslash path in cd && unbounded git log splits cleanly", {"toolCall": {"name": "run_command", "args": {"CommandLine": r'cd "C:\Users\Alice\" && git log'}}}, "deny"),
+            ("allow Windows backslash path in cd && bounded git log", {"toolCall": {"name": "run_command", "args": {"CommandLine": r'cd "C:\Users\Alice\" && git log -n 5'}}}, "allow"),
             # Blocked unbounded commands (require different tool or non-trivial bounding)
             ("deny unbounded git diff", {"toolCall": {"name": "run_command", "args": {"CommandLine": "git diff"}}}, "deny"),
             ("deny unbounded find", {"toolCall": {"name": "run_command", "args": {"CommandLine": "find . -name '*.ts'"}}}, "deny"),
@@ -118,7 +126,7 @@ def main() -> int:
             else:
                 check(label, res.get("decision") == expected and "overwrite" not in res, f"got={res}")
 
-    # v2.4.1 launcher.mjs env scrubbing test (strips *KEY*, *SECRET*, *TOKEN*, AWS_*, OCI_*, GITHUB_TOKEN)
+    # v2.4.1 launcher.mjs env scrubbing test (strips *KEY*, *SECRET*, *TOKEN*, *PASSWORD*, *PASSWD*, *PWD$, *CREDENTIAL*, *AUTH*, DATABASE_URL, REDIS_URL, AWS_*, OCI_*, GITHUB_TOKEN)
     launcher = HOOK_SCRIPT.parent / "launcher.mjs"
     total_cases = len(cases)
     if launcher.is_file():
@@ -133,21 +141,51 @@ def main() -> int:
                 "  PATH: '/usr/bin', HOME: '/Users/demo', CTX_ROOT_DIR: '/tmp', NODE_ENV: 'production',"
                 "  OPENAI_API_KEY: 'x', GEMINI_API_KEY: 'x', APP_SECRET: 'x', MY_TOKEN: 'x',"
                 "  GITHUB_TOKEN: 'x', AWS_ACCESS_KEY_ID: 'x', AWS_REGION: 'ap-northeast-1',"
-                "  OCI_CLI_USER: 'x', OCI_CONFIG_FILE: 'x', Aws_Secret_Access_Key: 'x'"
+                "  OCI_CLI_USER: 'x', OCI_CONFIG_FILE: 'x', Aws_Secret_Access_Key: 'x',"
+                "  DATABASE_URL: 'postgres://x', REDIS_URL: 'redis://x', PGPASSWORD: 'x',"
+                "  MYSQL_PWD: 'x', GOOGLE_APPLICATION_CREDENTIALS: '/tmp/creds.json', AUTH_HEADER: 'Bearer x'"
                 "});"
                 "console.log(JSON.stringify(Object.keys(out).sort()));"
             )
             p_node = subprocess.run([node_bin, "--input-type=module", "-e", probe_js], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15)
             got_keys = json.loads(p_node.stdout.strip()) if p_node.returncode == 0 else []
             check(
-                "launcher.mjs scrubEnv strips *KEY*/*SECRET*/*TOKEN*/AWS_*/OCI_*/GITHUB_TOKEN",
+                "launcher.mjs scrubEnv strips secrets/DATABASE_URL/PGPASSWORD/GOOGLE_APPLICATION_CREDENTIALS/AUTH_HEADER",
                 p_node.returncode == 0 and got_keys == ["CTX_ROOT_DIR", "HOME", "NODE_ENV", "PATH"],
                 f"rc={p_node.returncode} keys={got_keys} err={p_node.stderr.strip()}",
             )
 
+    # v2.5 i18n tests: English default vs zh-HK localized verdict + PowerShell bypass hint
+    with tempfile.TemporaryDirectory() as cfg_tmp:
+        absent_cfg = Path(cfg_tmp) / "missing.json"
+        zh_cfg = Path(cfg_tmp) / "zh.json"
+        zh_cfg.write_text(json.dumps({"language": "zh-HK"}), encoding="utf-8")
+
+        base_env = {k: v for k, v in os.environ.items() if k not in ("AGY_HARNESS_LANG", "AGY_HARNESS_CONFIG")}
+        env_en = {**base_env, "AGY_HARNESS_CONFIG": str(absent_cfg)}
+        env_zh = {**base_env, "AGY_HARNESS_CONFIG": str(zh_cfg)}
+
+        res_en = run_hook({"toolCall": {"name": "run_command", "args": {"CommandLine": "git diff"}}}, env=env_en)
+        res_zh = run_hook({"toolCall": {"name": "run_command", "args": {"CommandLine": "git diff"}}}, env=env_zh)
+        total_cases += 2
+        check(
+            "v2.5 i18n: English default verdict & PowerShell bypass hint",
+            res_en.get("decision") == "deny"
+            and "[context-mode throttle]" in res_en.get("reason", "")
+            and "$env:CTX_HOOK_BYPASS='1'" in res_en.get("reason", "")
+            and "輸出截流" not in res_en.get("reason", ""),
+            f"got={res_en}",
+        )
+        check(
+            "v2.5 i18n: zh-HK localized verdict when language=zh-HK",
+            res_zh.get("decision") == "deny"
+            and "[context-mode 輸出截流]" in res_zh.get("reason", "")
+            and "$env:CTX_HOOK_BYPASS='1'" in res_zh.get("reason", ""),
+            f"got={res_zh}",
+        )
+
     # v2.5.0 importable evaluate_payload() & AGY_CTX_HOOK_DELEGATED double-exec guard
     import importlib.util
-    import os
 
     spec = importlib.util.spec_from_file_location("cm_hook_v25", str(HOOK_SCRIPT))
     assert spec and spec.loader

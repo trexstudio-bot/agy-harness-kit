@@ -174,9 +174,19 @@ def read_stdin_json() -> dict[str, Any]:
         return {}
 
 
+def _plugins_dir() -> Path:
+    override = os.environ.get("AGY_PLUGINS_DIR", "").strip()
+    return (Path(override).expanduser() if override else (Path.home() / ".gemini" / "config" / "plugins")).resolve()
+
+
+def _trusted_verify_registry() -> Path:
+    override = os.environ.get("AGY_TRUSTED_VERIFY_REGISTRY", "").strip()
+    return Path(override).expanduser() if override else (Path.home() / ".gemini" / "config" / "trusted_verify.json")
+
+
 def _is_inside_plugins_dir(path: Path) -> bool:
     try:
-        path.resolve().relative_to(PLUGINS_DIR)
+        path.resolve().relative_to(_plugins_dir())
         return True
     except Exception:
         return False
@@ -302,10 +312,41 @@ def _fast_read_head_sha(repo_root: Path) -> str | None:
     return None
 
 
-def _current_head_sha(repo_root: Path | None) -> str | None:
-    if repo_root is None or not (repo_root / ".git").exists():
+def _resolve_git_root(repo_root: Path | None) -> Path | None:
+    """Resolve git toplevel: 0ms fast path for repo root, `git rev-parse --show-toplevel` for monorepo subdirs."""
+    import shutil
+    import subprocess
+
+    if repo_root is None or not repo_root.is_dir():
         return None
-    fast = _fast_read_head_sha(repo_root)
+    if (repo_root / ".git").exists():
+        return repo_root
+    if not shutil.which("git"):
+        return None
+    try:
+        p = subprocess.run(
+            ["git", "rev-parse", "--show-toplevel"],
+            cwd=str(repo_root),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=2,
+        )
+        if p.returncode == 0 and p.stdout.strip():
+            top = Path(p.stdout.strip())
+            if top.is_dir():
+                return top.resolve()
+    except Exception:
+        pass
+    return None
+
+
+def _current_head_sha(repo_root: Path | None) -> str | None:
+    git_root = _resolve_git_root(repo_root)
+    if git_root is None:
+        return None
+    fast = _fast_read_head_sha(git_root)
     if fast:
         return fast
     import shutil
@@ -316,7 +357,7 @@ def _current_head_sha(repo_root: Path | None) -> str | None:
     try:
         p = subprocess.run(
             ["git", "rev-parse", "--verify", "HEAD"],
-            cwd=str(repo_root),
+            cwd=str(git_root),
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -359,7 +400,7 @@ def _read_session_base_sha(payload: dict[str, Any], repo_root: Path | None = Non
     if sp is None or not sp.is_file():
         return None
     try:
-        val = sp.read_text(encoding="utf-8").strip()
+        val = sp.read_text(encoding="utf-8", errors="replace").strip()
         return val if re.fullmatch(r"[0-9a-f]{7,40}", val) else None
     except OSError:
         return None
@@ -435,7 +476,7 @@ def check_json_files(repo_root: Path) -> list[str]:
         if not path.is_file():
             continue
         try:
-            json.loads(path.read_text(encoding="utf-8"))
+            json.loads(path.read_text(encoding="utf-8", errors="replace"))
         except Exception as exc:
             rel = path.relative_to(repo_root).as_posix()
             failures.append(f"JSON syntax error ({rel}): {exc}")
@@ -476,15 +517,16 @@ def check_hook_scripts(repo_root: Path) -> list[str]:
 
 
 def _changed_workspace_files_split(repo_root: Path) -> tuple[list[str], list[str]]:
-    """Return (all_changed_files, untracked_files) from a single `git status --porcelain` call."""
+    """Return (all_changed_files, untracked_files) from a single `git status --porcelain -z` call."""
     import shutil
     import subprocess
 
-    if not (repo_root / ".git").exists() or not shutil.which("git"):
+    git_root = _resolve_git_root(repo_root)
+    if git_root is None or not shutil.which("git"):
         return [], []
     try:
         proc = subprocess.run(
-            ["git", "status", "--porcelain", "-uall"],
+            ["git", "-c", "core.quotepath=false", "status", "--porcelain", "-z", "-uall", "--", "."],
             cwd=str(repo_root),
             capture_output=True,
             text=True,
@@ -500,18 +542,32 @@ def _changed_workspace_files_split(repo_root: Path) -> tuple[list[str], list[str
     skip_parts = {".venv", "venv", "node_modules", "__pycache__", ".git", "dist", "build", ".next"}
     changed: list[str] = []
     untracked: list[str] = []
-    for line in proc.stdout.splitlines():
-        if len(line) < 4:
+    repo_res = repo_root.resolve()
+    git_res = git_root.resolve()
+    is_subdir = git_res != repo_res
+
+    entries = proc.stdout.split("\0")
+    idx = 0
+    while idx < len(entries):
+        rec = entries[idx]
+        idx += 1
+        if len(rec) < 4:
             continue
-        status = line[:2]
+        status = rec[:2]
+        raw_path = rec[3:]
+        if "R" in status or "C" in status:
+            idx += 1  # consume source path in NUL-delimited rename/copy pair
         if "D" in status:
             continue
-        raw_rel = line[3:].strip()
-        if " -> " in raw_rel:
-            raw_rel = raw_rel.split(" -> ", 1)[1].strip()
-        raw_rel = raw_rel.strip('"')
+        if is_subdir:
+            try:
+                raw_rel = (git_res / raw_path).resolve().relative_to(repo_res).as_posix()
+            except Exception:
+                continue
+        else:
+            raw_rel = raw_path
         p = repo_root / raw_rel
-        if not p.is_file() or any(part in skip_parts for part in p.parts):
+        if not p.is_file() or any(part in skip_parts for part in Path(raw_rel).parts):
             continue
         changed.append(raw_rel)
         if status == "??":
@@ -592,7 +648,7 @@ def check_changed_python_files(repo_root: Path, changed_files: list[str] | None 
         if not p.is_file():
             continue
         try:
-            src = p.read_text(encoding="utf-8")
+            src = p.read_text(encoding="utf-8", errors="replace")
             tree = ast.parse(src, filename=raw_rel)
             compile(tree, raw_rel, "exec")
         except SyntaxError as exc:
@@ -667,7 +723,7 @@ def _resolve_anti_cheat_diff_base(repo_root: Path, base_sha: str | None) -> str:
     import subprocess
     import time
 
-    if not (repo_root / ".git").exists() or not shutil.which("git"):
+    if _resolve_git_root(repo_root) is None or not shutil.which("git"):
         return "HEAD"
 
     if _current_head_sha(repo_root) is None:
@@ -755,11 +811,11 @@ def _session_diff_files(repo_root: Path, diff_base: str) -> list[str]:
     import shutil
     import subprocess
 
-    if not (repo_root / ".git").exists() or not shutil.which("git"):
+    if _resolve_git_root(repo_root) is None or not shutil.which("git"):
         return []
     try:
         proc = subprocess.run(
-            ["git", "diff", "--name-only", "--diff-filter=ACMR", diff_base],
+            ["git", "-c", "core.quotepath=false", "diff", "--name-only", "--diff-filter=ACMR", "-z", "--relative", diff_base, "--", "."],
             cwd=str(repo_root),
             capture_output=True,
             text=True,
@@ -773,12 +829,11 @@ def _session_diff_files(repo_root: Path, diff_base: str) -> list[str]:
         return []
     skip_parts = {".venv", "venv", "node_modules", "__pycache__", ".git", "dist", "build", ".next"}
     out: list[str] = []
-    for raw_rel in proc.stdout.splitlines():
-        rel = raw_rel.strip().strip('"')
+    for rel in proc.stdout.split("\0"):
         if not rel:
             continue
         p = repo_root / rel
-        if p.is_file() and not any(part in skip_parts for part in p.parts):
+        if p.is_file() and not any(part in skip_parts for part in Path(rel).parts):
             out.append(rel)
     return out
 
@@ -786,6 +841,28 @@ def _session_diff_files(repo_root: Path, diff_base: str) -> list[str]:
 def _count_changed_source_files(changed_files: list[str]) -> int:
     """Count distinct modified/added source files (for >=4-file blind review nudge)."""
     return len({rel.replace("\\", "/") for rel in changed_files if rel.lower().endswith(SOURCE_CODE_EXTS)})
+
+
+def _is_harness_internal_file(raw_rel: str) -> bool:
+    norm = raw_rel.replace("\\", "/").lstrip("./").lower()
+    if norm == "plugins/agy-harness/tests/test_harness.py":
+        return True
+    return Path(norm).name in {"stop_verify.py", "pre_tool_guard.py", "harness_audit.py", "redline_evals.py"}
+
+
+def _parse_diff_header_path(line: str, prefix: str) -> str | None:
+    if line.startswith(prefix):
+        return line[len(prefix) :]
+    if line.startswith(f'"{prefix}') and line.endswith('"') and len(line) > len(prefix) + 2:
+        inner = line[1 + len(prefix) : -1]
+        # Decode common git C-escapes (\t, \n, \", \\)
+        return (
+            inner.replace('\\"', '"')
+            .replace("\\\\", "\\")
+            .replace("\\t", "\t")
+            .replace("\\n", "\n")
+        )
+    return None
 
 
 def check_anti_reward_hacking_diff(
@@ -800,12 +877,14 @@ def check_anti_reward_hacking_diff(
 
     if os.environ.get("AGY_ALLOW_SUPPRESS") == "1":
         return []
-    if not (repo_root / ".git").exists() or not shutil.which("git"):
+    if _resolve_git_root(repo_root) is None or not shutil.which("git"):
         return []
 
     hits: list[str] = []
-    skip_leaves = {"stop_verify.py", "pre_tool_guard.py", "harness_audit.py", "redline_evals.py", "test_harness.py"}
     resolved_base = diff_base if diff_base is not None else _resolve_anti_cheat_diff_base(repo_root, base_sha)
+    max_file_diff_bytes = 128_000
+    max_untracked_files = 200
+    max_untracked_total_bytes = 2_000_000
 
     # When diffing a root commit against EMPTY_GIT_TREE, also scan `HEAD` so working-tree
     # test deletions / removed assertions against the root commit are never masked by the empty tree.
@@ -818,7 +897,7 @@ def check_anti_reward_hacking_diff(
             break
         try:
             proc = subprocess.run(
-                ["git", "diff", "-U0", "--no-color", cur_base],
+                ["git", "-c", "core.quotepath=false", "diff", "-U0", "--no-color", "--relative", cur_base, "--", "."],
                 cwd=str(repo_root),
                 capture_output=True,
                 text=True,
@@ -833,23 +912,44 @@ def check_anti_reward_hacking_diff(
             continue
         current_file = ""
         prev_a_file = ""
+        cur_file_bytes = 0
+        skip_cur_file = False
         removed_asserts: dict[str, int] = {}
         added_asserts: dict[str, int] = {}
         test_like_files: set[str] = set()
         deleted_test_files: set[str] = set()
-        for line in proc.stdout[:200_000].splitlines():
-            if line.startswith("--- a/"):
-                prev_a_file = line[6:].strip()
+        for line in proc.stdout.splitlines():
+            if line.startswith("diff --git "):
+                current_file = ""
+                prev_a_file = ""
+                cur_file_bytes = 0
+                skip_cur_file = False
                 continue
-            if line.startswith("+++ b/"):
-                current_file = line[6:].strip()
+            a_path = _parse_diff_header_path(line, "--- a/")
+            if a_path is not None:
+                prev_a_file = a_path
+                continue
+            b_path = _parse_diff_header_path(line, "+++ b/")
+            if b_path is not None:
+                current_file = b_path
+                cur_file_bytes = 0
+                skip_cur_file = (
+                    not current_file.endswith(ANTI_CHEAT_CODE_EXTS)
+                    or _is_harness_internal_file(current_file)
+                )
                 continue
             if line.startswith("+++ /dev/null"):
                 current_file = prev_a_file
-                if TEST_FILE_RE.search(current_file.replace("\\", "/")) and Path(current_file).name.lower() not in skip_leaves:
+                if TEST_FILE_RE.search(current_file.replace("\\", "/")) and not _is_harness_internal_file(current_file):
                     deleted_test_files.add(current_file)
                 continue
             if line.startswith("--- ") or line.startswith("+++"):
+                continue
+            if skip_cur_file:
+                continue
+            cur_file_bytes += len(line) + 1
+            if cur_file_bytes > max_file_diff_bytes:
+                skip_cur_file = True
                 continue
             if line.startswith("@@ "):
                 if re.search(r"\b(?:def\s+test_|it\s*\(|test\s*\()", line):
@@ -857,7 +957,7 @@ def check_anti_reward_hacking_diff(
                 continue
             if not current_file.endswith(ANTI_CHEAT_CODE_EXTS):
                 continue
-            if Path(current_file).name.lower() in skip_leaves:
+            if _is_harness_internal_file(current_file):
                 continue
             if line.startswith("+"):
                 added = line[1:]
@@ -904,11 +1004,11 @@ def check_anti_reward_hacking_diff(
 
     if len(hits) < 4:
         if untracked_files is not None:
-            untracked = untracked_files[:30]
+            untracked = untracked_files[:max_untracked_files]
         else:
             try:
                 uproc = subprocess.run(
-                    ["git", "ls-files", "--others", "--exclude-standard"],
+                    ["git", "-c", "core.quotepath=false", "ls-files", "--others", "--exclude-standard", "-z", "--", "."],
                     cwd=str(repo_root),
                     capture_output=True,
                     text=True,
@@ -916,21 +1016,26 @@ def check_anti_reward_hacking_diff(
                     errors="replace",
                     timeout=3,
                 )
-                untracked = [ln.strip() for ln in uproc.stdout.splitlines() if ln.strip()][:30] if uproc.returncode == 0 else []
+                untracked = [ln for ln in uproc.stdout.split("\0") if ln][:max_untracked_files] if uproc.returncode == 0 else []
             except Exception:
                 untracked = []
+        scanned_bytes = 0
         for rel in untracked:
             if not rel.endswith(ANTI_CHEAT_CODE_EXTS):
                 continue
-            if Path(rel).name.lower() in skip_leaves:
+            if _is_harness_internal_file(rel):
                 continue
             fpath = repo_root / rel
             if not fpath.is_file():
                 continue
             try:
-                if fpath.stat().st_size > 65_536:
+                fsize = fpath.stat().st_size
+                if fsize > 65_536:
                     continue
-                content = fpath.read_text(encoding="utf-8", errors="ignore")
+                if scanned_bytes + fsize > max_untracked_total_bytes:
+                    break
+                scanned_bytes += fsize
+                content = fpath.read_text(encoding="utf-8", errors="replace")
             except OSError:
                 continue
             for pat, label in ANTI_CHEAT_PATTERNS:
@@ -952,12 +1057,12 @@ def check_changed_json_files(repo_root: Path, changed_files: list[str] | None = 
             continue
         p = repo_root / raw_rel
         name = p.name.lower()
-        if name.startswith("tsconfig") or name == "jsconfig.json" or ".vscode" in p.parts:
+        if name.startswith("tsconfig") or name == "jsconfig.json" or ".vscode" in Path(raw_rel).parts:
             continue
         if not p.is_file():
             continue
         try:
-            json.loads(p.read_text(encoding="utf-8"))
+            json.loads(p.read_text(encoding="utf-8", errors="replace"))
         except Exception as exc:
             failures.append(f"JSON 語法錯誤 ({raw_rel}): {exc}")
     return failures
@@ -968,7 +1073,7 @@ def check_agents_md_budget_if_present(repo_root: Path, max_lines: int = MAX_AGEN
     agents_md = repo_root / "AGENTS.md"
     if not agents_md.is_file():
         return []
-    line_count = len(agents_md.read_text(encoding="utf-8").splitlines())
+    line_count = len(agents_md.read_text(encoding="utf-8", errors="replace").splitlines())
     if line_count >= max_lines:
         return [
             f"Workspace AGENTS.md exceeds line budget ({line_count} lines, must be strictly < {max_lines} lines); "
@@ -977,13 +1082,43 @@ def check_agents_md_budget_if_present(repo_root: Path, max_lines: int = MAX_AGEN
     return []
 
 
+def _strip_yaml_comment(line: str) -> str:
+    in_sq = False
+    in_dq = False
+    i = 0
+    n = len(line)
+    while i < n:
+        ch = line[i]
+        if in_dq:
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == '"':
+                in_dq = False
+        elif in_sq:
+            if ch == "'":
+                if i + 1 < n and line[i + 1] == "'":
+                    i += 2
+                    continue
+                in_sq = False
+        else:
+            if ch == '"':
+                in_dq = True
+            elif ch == "'":
+                in_sq = True
+            elif ch == "#" and (i == 0 or line[i - 1].isspace()):
+                return line[:i].rstrip()
+        i += 1
+    return line.rstrip()
+
+
 def check_frontmatter_and_sandbox_if_present(repo_root: Path) -> list[str]:
     failures: list[str] = []
 
     rules_dir = repo_root / ".agents" / "rules"
     if rules_dir.is_dir():
         for rule_file in sorted(rules_dir.glob("*.md")):
-            text = rule_file.read_text(encoding="utf-8")
+            text = rule_file.read_text(encoding="utf-8", errors="replace")
             match = re.match(r"^---\n(.*?)\n---", text, re.DOTALL)
             rel = rule_file.relative_to(repo_root).as_posix()
             if not match:
@@ -996,7 +1131,7 @@ def check_frontmatter_and_sandbox_if_present(repo_root: Path) -> list[str]:
     skills_dir = repo_root / ".agents" / "skills"
     if skills_dir.is_dir():
         for skill_md in sorted(skills_dir.glob("*/SKILL.md")):
-            text = skill_md.read_text(encoding="utf-8")
+            text = skill_md.read_text(encoding="utf-8", errors="replace")
             match = re.match(r"^---\n(.*?)\n---", text, re.DOTALL)
             rel = skill_md.relative_to(repo_root).as_posix()
             if not match:
@@ -1009,14 +1144,20 @@ def check_frontmatter_and_sandbox_if_present(repo_root: Path) -> list[str]:
     sandbox_yml = repo_root / "docker-compose.sandbox.yml"
     if sandbox_yml.is_file():
         active_lines = [
-            line.split("#", 1)[0].rstrip()
-            for line in sandbox_yml.read_text(encoding="utf-8").splitlines()
-            if line.strip() and not line.lstrip().startswith("#")
+            stripped
+            for line in sandbox_yml.read_text(encoding="utf-8", errors="replace").splitlines()
+            for stripped in (_strip_yaml_comment(line),)
+            if stripped.strip()
         ]
         content = "\n".join(active_lines)
-        for required_token in ("cap_drop:", "no-new-privileges:true", "user:", "mem_limit:", "cpus:"):
+        for required_token in ("cap_drop:", "no-new-privileges:true", "user:"):
             if required_token not in content:
                 failures.append(f"docker-compose.sandbox.yml 缺少安全加固項目 `{required_token}`。")
+        has_deploy_limits = bool(re.search(r"\bdeploy\s*:", content) and re.search(r"\blimits\s*:", content))
+        if "mem_limit:" not in content and not (has_deploy_limits and re.search(r"\bmemory\s*:", content)):
+            failures.append("docker-compose.sandbox.yml 缺少安全加固項目 `mem_limit:`。")
+        if "cpus:" not in content:
+            failures.append("docker-compose.sandbox.yml 缺少安全加固項目 `cpus:`。")
         if re.search(r"^\s*user\s*:\s*[\"']?(?:0(?::0)?|root(?::root)?)[\"']?\s*$", content, re.MULTILINE | re.IGNORECASE):
             failures.append("docker-compose.sandbox.yml 禁止以 root（0 / 0:0 / root）身份執行。")
         if re.search(r"\bprivileged\s*:\s*[\"']?true[\"']?", content, re.IGNORECASE):
@@ -1025,7 +1166,7 @@ def check_frontmatter_and_sandbox_if_present(repo_root: Path) -> list[str]:
             failures.append("docker-compose.sandbox.yml 禁止共享主機 Namespace（host）。")
         if CAP_ADD_DANGEROUS_RE.search(content):
             failures.append("docker-compose.sandbox.yml 禁止危險 Linux Capabilities（cap_add）。")
-        if re.search(r"(?:/var/run/docker\.sock|//\./pipe/docker|~/.ssh|~/.aws|(?:^|[\s\"'])(?:/|/(?:etc|var/run|run)|~|\$HOME):[^\s\"']+)", content, re.IGNORECASE):
+        if re.search(r"(?:/var/run/docker\.sock|//\./pipe/docker|~/.ssh|~/.aws|(?:^|[\s\"'-])(?:/|/(?:etc(?!/localtime:[^\s\"']*:ro(?:\b|[\"']))|var/run|run)|~|\$HOME):[^\s\"']+)", content, re.IGNORECASE):
             failures.append("docker-compose.sandbox.yml 含禁止嘅危險主機掛載或 Docker Socket。")
 
     return failures
@@ -1199,10 +1340,11 @@ def _is_verify_json_trusted(vpath: Path, raw_bytes: bytes) -> tuple[bool, str]:
     digest = hashlib.sha256(raw_bytes).hexdigest()
     if os.environ.get("AGY_TRUST_VERIFY") == "1":
         return True, digest
-    if not TRUSTED_VERIFY_REGISTRY.is_file():
+    reg_path = _trusted_verify_registry()
+    if not reg_path.is_file():
         return False, digest
     try:
-        reg = json.loads(TRUSTED_VERIFY_REGISTRY.read_text(encoding="utf-8"))
+        reg = json.loads(reg_path.read_text(encoding="utf-8", errors="replace"))
         if isinstance(reg, dict) and reg.get(str(vpath.resolve())) == digest:
             return True, digest
     except Exception:
@@ -1214,16 +1356,16 @@ def _is_repo_host_trusted(repo_root: Path) -> bool:
     """Trust Gate for executing repo-owned build/test code (Cargo build.rs, Go tests, Flutter tests) on the host."""
     if os.environ.get("AGY_TRUST_VERIFY") == "1" or os.environ.get("AGY_HOST_VERIFY") == "1":
         return True
-    if not TRUSTED_VERIFY_REGISTRY.is_file():
+    reg_path = _trusted_verify_registry()
+    if not reg_path.is_file():
         return False
     try:
-        reg = json.loads(TRUSTED_VERIFY_REGISTRY.read_text(encoding="utf-8"))
-        if not isinstance(reg, dict):
-            return False
-        trusted_repos = reg.get("trustedRepos")
-        if isinstance(trusted_repos, list):
-            resolved = str(repo_root.resolve())
-            return any(str(Path(r).expanduser().resolve()) == resolved for r in trusted_repos if isinstance(r, str))
+        reg = json.loads(reg_path.read_text(encoding="utf-8", errors="replace"))
+        if isinstance(reg, dict):
+            trusted_repos = reg.get("trustedRepos")
+            if isinstance(trusted_repos, list):
+                resolved = str(repo_root.resolve())
+                return any(str(Path(r).expanduser().resolve()) == resolved for r in trusted_repos if isinstance(r, str))
     except Exception:
         return False
     return False
@@ -1243,7 +1385,7 @@ def run_verify_contract(
         return False, []
     try:
         raw_bytes = vpath.read_bytes()
-        cfg = json.loads(raw_bytes.decode("utf-8"))
+        cfg = json.loads(raw_bytes.decode("utf-8", errors="replace"))
     except Exception as exc:
         return True, [f".agents/verify.json JSON 解析失敗：{exc}"]
     if not isinstance(cfg, dict):
@@ -1280,7 +1422,7 @@ def run_verify_contract(
         if not trusted:
             return True, [
                 f"[agy-harness Trust Gate] 已阻截未受信任嘅 `.agents/verify.json`（mode={mode}，sha256={digest[:12]}…）於主機執行。"
-                f"如確認安全，請將 `\"{vpath.resolve()}\": \"{digest}\"` 寫入 `{TRUSTED_VERIFY_REGISTRY}` 或設 `AGY_TRUST_VERIFY=1`（或改喺容器內運行）。"
+                f"如確認安全，請將 `\"{vpath.resolve()}\": \"{digest}\"` 寫入 `{_trusted_verify_registry()}` 或設 `AGY_TRUST_VERIFY=1`（或改喺容器內運行）。"
             ]
 
     require_local_nm = cfg.get("requireLocalNodeModules", True) is not False
@@ -1371,7 +1513,7 @@ def _run_priority_typecheckers(
     # 2. Python cross-file typecheck (`pyright`) under Trust Gate
     has_pyright_cfg = (repo_root / "pyrightconfig.json").is_file() or (
         (repo_root / "pyproject.toml").is_file()
-        and "[tool.pyright]" in (repo_root / "pyproject.toml").read_text(encoding="utf-8", errors="ignore")
+        and "[tool.pyright]" in (repo_root / "pyproject.toml").read_text(encoding="utf-8", errors="replace")
     )
     if py_changed and (has_pyright_cfg or (repo_root / "pyproject.toml").is_file() or (repo_root / "pytest.ini").is_file()):
         if container is not None and has_pyright_cfg:
@@ -1468,7 +1610,7 @@ def run_project_suite_if_present(
     pkg_json = repo_root / "package.json"
     if pkg_json.is_file():
         try:
-            pkg = json.loads(pkg_json.read_text(encoding="utf-8"))
+            pkg = json.loads(pkg_json.read_text(encoding="utf-8", errors="replace"))
         except Exception as exc:
             return [f"package.json JSON 解析失敗：{exc}"]
 
@@ -1552,6 +1694,45 @@ def run_project_suite_if_present(
     return failures
 
 
+def _extract_touched_file(name: str, args: dict[str, Any], repo_root: Path) -> Path | None:
+    if name not in FILE_WRITE_TOOLS:
+        return None
+    for key in ("Path", "path", "TargetFile", "targetFile", "file_path", "AbsolutePath"):
+        val = args.get(key)
+        if isinstance(val, str) and val.strip():
+            p = Path(val.strip()).expanduser()
+            return (p if p.is_absolute() else (repo_root / p)).resolve()
+    return None
+
+
+def _validate_single_touched_file(touched: Path, repo_root: Path) -> list[str] | None:
+    """Validate only the touched .json or .py file when identifiable; return None to fall back to full scan."""
+    import py_compile
+
+    if not touched.is_file():
+        return []
+    low = touched.name.lower()
+    try:
+        rel = touched.resolve().relative_to(repo_root.resolve()).as_posix()
+    except Exception:
+        rel = touched.name
+    if low.endswith(".json"):
+        if low.startswith("tsconfig") or low == "jsconfig.json":
+            return []
+        try:
+            json.loads(touched.read_text(encoding="utf-8", errors="replace"))
+            return []
+        except Exception as exc:
+            return [f"JSON syntax error ({rel}): {exc}"]
+    if low.endswith(".py"):
+        try:
+            py_compile.compile(str(touched), doraise=True)
+            return []
+        except py_compile.PyCompileError as exc:
+            return [f"Python syntax error ({rel}): {exc.msg}"]
+    return None
+
+
 def run_post_tool_mode(payload: dict[str, Any], repo_root: Path | None) -> int:
     name, args = tool_info(payload)
     text = tool_text(args)
@@ -1563,7 +1744,9 @@ def run_post_tool_mode(payload: dict[str, Any], repo_root: Path | None) -> int:
     if repo_root is None or not touched_harness:
         sys.stdout.write("{}\n")
         return 0
-    failures = check_json_files(repo_root) + check_hook_scripts(repo_root)
+    touched_path = _extract_touched_file(name, args, repo_root)
+    single_res = _validate_single_touched_file(touched_path, repo_root) if touched_path is not None else None
+    failures = single_res if single_res is not None else (check_json_files(repo_root) + check_hook_scripts(repo_root))
     if not failures:
         sys.stdout.write("{}\n")
         return 0

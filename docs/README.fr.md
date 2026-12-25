@@ -43,7 +43,7 @@ Les simples règles en prompt s’oublient vite sur un long contexte ou des dép
 | **1. Skills piégées volant les mots de passe (ex. LeaderboardCoup / `skills.sh`, déc. 2026)** | Scanner 5 couches **avant** installation (AST Python + taint JS/TS, règles dropper/LOLBin, pinning SHA-256 MCP et `--stage` fail-closed) | **`skill-guard`** *(entrée autonome sans friction)* |
 | **2. Fuites silencieuses de `.env`, clés SSH ou jetons API** | `PreToolUse` applique `DENY` / `FORCE_ASK` avant l’exécution de commandes destructrices, évasions Docker, identifiants navigateur et lectures `~/.ssh` / `.env` | **`agy-harness`** |
 | **3. Tests supprimés ou `@ts-ignore` ajoutés pour simuler un vert** | La porte `Stop` repère tests supprimés, nouveaux `@ts-ignore` / `pytest.mark.skip`, doublons syntaxe/AST et lance `tsc`, `pyright`, `cargo check`, `go vet` | **`agy-harness`** |
-| **4. Dégradation du contexte &amp; sorties `git log` / `rg` / >64 Ko** | Bornage automatique en processus (`git log -n 30 --oneline`) + sandbox MCP FTS5 nettoyée (~94 % de réduction) + suivi 1M (`neon`, `helium`, `carbon`, `hydrogen`) | **`context-mode`** *(in-process avec `agy-harness`)* |
+| **4. Dégradation du contexte &amp; sorties `git log` / `rg` / >64 Ko** | Bornage automatique en processus (`git log -n 30 --oneline`) + sandbox MCP FTS5 nettoyée (~94 % de réduction selon le benchmark `mksglu/context-mode`) + suivi 1M (`neon`, `helium`, `carbon`, `hydrogen`) | **`context-mode`** *(in-process avec `agy-harness`)* |
 
 ### Nouveau sur ce dépôt ? Choisis ton point de départ en 10 secondes
 
@@ -69,7 +69,7 @@ Chaque tour suit un **pipeline déterministe en 5 étapes**, tandis que les scan
 | **1** | **`SessionStart`**<br><code>session_context.py</code> | Charge un état L2 léger (`git`, `features.json`, `task_plan.md`, `progress.md`), fige `base_sha` par worktree et signale en une ligne un éventuel crash précédent. | `~32ms` |
 | **2** | **`PreInvocation`**<br><code>session_context.py</code> | Renvoie `{}` sur les boucles d’outils (`invocationNum > 0`). Mesure les vrais tokens uniquement à `invocationNum == 0` (`160K` alerte / `240K` critique sur modèles 1M), réinitialisé par `/compact`. | `~26ms` |
 | **3** | **`PreToolUse`**<br><code>pre_tool_guard.py</code><br>(<code>context_mode_hook</code> in-process) | Exécute **un seul processus Python** quand les deux plugins sont installés (mode autonome préservé). Applique Tier-1 `DENY`, Tier-2 `FORCE_ASK`, défense PI indirecte et bornage des commandes. | `~39ms` |
-| **4** | **`Tool / MCP Run`**<br><code>launcher.mjs</code> | Lance `context-mode` sans `*KEY*`, `*SECRET*`, `*TOKEN*`, `AWS_*`, `OCI_*`, `GITHUB_TOKEN`, en indexant les gros logs dans SQLite FTS5. | `~94 % réduits` |
+| **4** | **`Tool / MCP Run`**<br><code>launcher.mjs</code> | Lance `context-mode` sans `*KEY*`, `*SECRET*`, `*TOKEN*`, `AWS_*`, `OCI_*`, `GITHUB_TOKEN`, en indexant les gros logs dans SQLite FTS5. | `~94 % réduits (amont)` |
 | **5** | **`PostToolUse → Stop`**<br><code>stop_verify.py</code> | Marque uniquement le worktree actif, vérifie JSON/Python immédiatement puis contrôle AST, diff anti-triche et typecheckers à l’arrêt. | `~32ms` |
 
 ---
@@ -163,6 +163,8 @@ $ git diff HEAD -> added `// @ts-ignore`
 ### macOS / Linux
 
 ```bash
+git clone https://github.com/trexstudio-bot/agy-harness-kit.git && cd agy-harness-kit
+
 # Commence avec skill-guard uniquement (analyse les skills tierces avant installation)
 ./install.sh --plugins skill-guard --lang fr
 
@@ -176,6 +178,9 @@ $ git diff HEAD -> added `// @ts-ignore`
 ### Windows (PowerShell 5.1+ / PowerShell 7+)
 
 ```powershell
+git clone https://github.com/trexstudio-bot/agy-harness-kit.git
+cd agy-harness-kit
+
 powershell -ExecutionPolicy Bypass -File .\install.ps1 -Lang fr
 powershell -ExecutionPolicy Bypass -File .\install.ps1 -Upgrade -Lang fr
 ```
@@ -212,7 +217,7 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall
 | **`workflow-review-fix`** | Skill | Revue à l’aveugle **Neon** (ou **Carbon**) + correctifs parallèles **Helium**/`flash` en worktrees. |
 | **`workflow-feature-fleet`** | Skill | Modèles parallèles **Neon Orchestrateur + sous-agents Helium**. |
 | **`vibe-ship-gate`** / **`l2-dreaming-consolidate`** | Skill | Checklist 4 portes avant mise en prod et consolidation mémoire L2 hebdomadaire. |
-| **`harness_doctor.py --fix`** | CLI | 9 contrôles ; `--fix` reconstruit FTS5, répare `node_modules` et les permissions. |
+| **`harness_doctor.py --fix`** | CLI | 9 contrôles ; `--fix` vérifie la base FTS5 en mémoire (sans fichier SQLite persistant), répare `node_modules` et les permissions. |
 | **`harness_stats.py --days 30`** | CLI | Statistiques locales (`{ts, hook, rule_id, verdict}` uniquement, sans chemins ni code). |
 | **`kb_search.py`** / **`harness_audit.py`** | CLI | Recherche SQLite FTS5 et score de dette de prompt (`100/100`). |
 
@@ -245,6 +250,8 @@ Ne modifie pas les fichiers de `~/.gemini/config/plugins/`. Utilise `~/.gemini/c
 python3 ~/.gemini/config/plugins/agy-harness/scripts/harness_doctor.py --workspace .
 python3 ~/.gemini/config/plugins/agy-harness/scripts/harness_stats.py --days 30
 ```
+
+> Pour les tests depuis les sources, l’empaquetage et la validation stricte CLI, voir [Verification, Diagnostics & Release Packaging](../README.md#verification-diagnostics--release-packaging).
 
 ---
 

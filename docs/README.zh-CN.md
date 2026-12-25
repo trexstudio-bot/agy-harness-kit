@@ -43,7 +43,7 @@
 | **1. 恶意 Skill 窃取密码（如 2026 年 12 月 LeaderboardCoup / `skills.sh`）** | 安装**前**运行 5 层扫描（Python AST + JS/TS 污点分析、dropper/LOLBin 规则、MCP SHA-256 固定、fail-closed `--stage`） | **`skill-guard`** *（零门槛独立入口）* |
 | **2. `.env`、SSH 私钥或 API Token 悄悄泄露** | `PreToolUse` 硬性 `DENY` / `FORCE_ASK`，执行前阻断高危 shell、Docker 逃逸、浏览器凭据库及 `~/.ssh` / `.env` 读取 | **`agy-harness`** |
 | **3. Agent 删除测试或添加 `@ts-ignore` 伪造通过** | `Stop` 门禁检测被删测试文件、新增 `@ts-ignore` / `pytest.mark.skip`、语法与 AST 重复，并执行 `tsc` / `pyright` / `cargo check` / `go vet` | **`agy-harness`** |
-| **4. 上下文腐化与无上限 `git log` / `rg` / >64 KB 倾泻** | 单进程自动收敛命令（`git log -n 30 --oneline`）+ 环境变量脱敏 FTS5 MCP 沙盒（削减约 94%）+ 1M 窗口计量（`neon`、`helium`、`carbon`、`hydrogen`） | **`context-mode`** *（与 `agy-harness` 同进程执行）* |
+| **4. 上下文腐化与无上限 `git log` / `rg` / >64 KB 倾泻** | 单进程自动收敛命令（`git log -n 30 --oneline`）+ 环境变量脱敏 FTS5 MCP 沙盒（上游 `mksglu/context-mode` 基准测试报告削减约 94%）+ 1M 窗口计量（`neon`、`helium`、`carbon`、`hydrogen`） | **`context-mode`** *（与 `agy-harness` 同进程执行）* |
 
 ### 第一次访问本 Repo？10 秒选好起步路径
 
@@ -69,7 +69,7 @@
 | **1** | **`SessionStart`**<br><code>session_context.py</code> | 精简加载 L2 状态（`git`、`features.json`、`task_plan.md`、`progress.md`），锁定 worktree 专属 `base_sha`；若上次 hook 异常，显示一行提醒。 | `~32ms` |
 | **2** | **`PreInvocation`**<br><code>session_context.py</code> | 工具循环中途（`invocationNum > 0`）直接返回 `{}`；仅在 `invocationNum == 0` 统计真实 transcript token（1M 模型 `neon`/`helium`/`carbon`/`hydrogen` 为 `160K` 警告 / `240K` 临界），`/compact` 后自动重置。 | `~26ms` |
 | **3** | **`PreToolUse`**<br><code>pre_tool_guard.py</code><br>（in-process <code>context_mode_hook</code>） | 三插件共存时仅启动**一个 Python 进程**（安装脚本自动停用重复的 `context-mode` hook，独立安装不受影响）。执行 Tier-1 `DENY`、Tier-2 `FORCE_ASK`、不可信仓库间接提示注入防护并自动截断冗余输出。 | `~39ms` |
-| **4** | **`Tool / MCP Run`**<br><code>launcher.mjs</code> | 在脱敏子进程中运行 `context-mode`（剔除 `*KEY*`、`*SECRET*`、`*TOKEN*`、`AWS_*`、`OCI_*`、`GITHUB_TOKEN`），将大日志/文档写入 SQLite FTS5。 | `省 ~94%` |
+| **4** | **`Tool / MCP Run`**<br><code>launcher.mjs</code> | 在脱敏子进程中运行 `context-mode`（剔除 `*KEY*`、`*SECRET*`、`*TOKEN*`、`AWS_*`、`OCI_*`、`GITHUB_TOKEN`），将大日志/文档写入 SQLite FTS5。 | `省 ~94%（上游）` |
 | **5** | **`PostToolUse → Stop`**<br><code>stop_verify.py</code> | 仅将当前 worktree 标记为 dirty，即时校验 JSON/Python 语法；`Stop` 阶段执行 AST 重复、反作弊 diff（删测试／新增 `@ts-ignore` 或 `pytest.mark.skip`）及类型检查（`tsc`、`pyright`、`cargo check`、`go vet`）。 | `~32ms` |
 
 ---
@@ -163,6 +163,8 @@ $ git diff HEAD -> added `// @ts-ignore`
 ### macOS / Linux
 
 ```bash
+git clone https://github.com/trexstudio-bot/agy-harness-kit.git && cd agy-harness-kit
+
 # 零门槛先装 skill-guard（安装第三方 skill 前先扫描）
 ./install.sh --plugins skill-guard --lang zh-CN
 
@@ -176,6 +178,9 @@ $ git diff HEAD -> added `// @ts-ignore`
 ### Windows（PowerShell 5.1+ / PowerShell 7+）
 
 ```powershell
+git clone https://github.com/trexstudio-bot/agy-harness-kit.git
+cd agy-harness-kit
+
 # 安装全部 3 个插件并应用简体中文（自动检测真实 Python 3）
 powershell -ExecutionPolicy Bypass -File .\install.ps1 -Lang zh-CN
 
@@ -215,7 +220,7 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall
 | **`workflow-review-fix`** | Skill | **Neon**（深审可用 **Carbon**）盲审 + 并行 **Helium**/`flash` worktree 修复蓝图。 |
 | **`workflow-feature-fleet`** | Skill | **Neon 总控 + Helium 子代理** 并行多模块开发蓝图（`feature-fleet`、`multi-angle-audit`、`spec-tournament`）。 |
 | **`vibe-ship-gate`** / **`l2-dreaming-consolidate`** | Skill | 上线前 4 道检查清单与每周 L2 记忆整理（`docs/PROJECT_WIKI.md`）。 |
-| **`harness_doctor.py --fix`** | CLI | 9 项健康检查；`--fix` 自动重建 FTS5 知识库、补装 `context-mode` `node_modules` 并修复权限。 |
+| **`harness_doctor.py --fix`** | CLI | 9 项健康检查；`--fix` 校验内存态 FTS5 知识库（不持久化 SQLite 文件）、补装 `context-mode` `node_modules` 并修复权限。 |
 | **`harness_stats.py --days 30`** | CLI | 本地离线规则命中统计（仅记录 `{ts, hook, rule_id, verdict}`，绝不记录路径、命令、代码或机密）。 |
 | **`kb_search.py`** / **`harness_audit.py`** | CLI | 毫秒级 SQLite FTS5 知识库检索及常驻规则债务评分（`100/100`）。 |
 
@@ -248,6 +253,8 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall
 python3 ~/.gemini/config/plugins/agy-harness/scripts/harness_doctor.py --workspace .
 python3 ~/.gemini/config/plugins/agy-harness/scripts/harness_stats.py --days 30
 ```
+
+> 完整源码测试、发布打包及 CLI 严格校验命令请参阅：[Verification, Diagnostics & Release Packaging](../README.md#verification-diagnostics--release-packaging)。
 
 ---
 

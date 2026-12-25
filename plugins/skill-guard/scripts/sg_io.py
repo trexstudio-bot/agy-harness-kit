@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
-VERSION = "3.0.0"
+VERSION = "3.1.0"
 
 # Hard safety caps
 MAX_FILES = 1500
@@ -206,7 +206,7 @@ def validate_remote_url(raw_url: str, allow_any_https: bool) -> urllib.parse.Spl
     except ValueError as exc:
         if "Refusing" in str(exc):
             raise
-    if re.match(r"^[0-9a-fxA-FX.]+$", host):
+    if re.match(r"^(?:0[xX][0-9a-fA-F]+|[0-9]+)(?:\.(?:0[xX][0-9a-fA-F]+|[0-9]+))*$", host):
         try:
             canon = str(ipaddress.IPv4Address(host))
         except ValueError as exc:
@@ -342,10 +342,15 @@ def clone_github_hardened(owner: str, repo: str, ref: Optional[str], dest: Path)
     if ref:
         cmd.extend(["--branch", validate_git_ref(ref)])
     cmd.extend(["--", clone_url, str(dest)])
+    base_keys = {
+        "PATH", "HOME", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL",
+        "SYSTEMROOT", "USERPROFILE", "SSL_CERT_FILE", "SSL_CERT_DIR",
+    }
+    win_keys = {"PROGRAMFILES", "COMSPEC", "PATHEXT"} if os.name == "nt" else set()
     env = {
         k: v
         for k, v in os.environ.items()
-        if k in ("PATH", "HOME", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL", "SYSTEMROOT", "USERPROFILE", "SSL_CERT_FILE", "SSL_CERT_DIR")
+        if k in base_keys or k.upper() in win_keys
     }
     env["GIT_TERMINAL_PROMPT"] = "0"
     env["GIT_CONFIG_NOSYSTEM"] = "1"
@@ -635,15 +640,25 @@ def compute_tree_sha256(root: Path) -> Tuple[str, int, List[str]]:
     return h.hexdigest(), len(entries), [r for r, _ in entries]
 
 
-def stage_clean_copy(src_root: Path, stage_dir: Path) -> Tuple[Path, str]:
+def stage_clean_copy(src_root: Path, stage_dir: Path, expected_sha: Optional[str] = None) -> Tuple[Path, str]:
     """Copy verified non-symlink regular files (excluding .git & __sg_nested_*) into stage_dir."""
+    src_resolved = src_root.expanduser().resolve()
     stage_dir = stage_dir.expanduser().resolve()
-    if stage_dir.exists():
+    if _ensure_within(src_resolved, stage_dir):
+        raise ValueError(f"Stage directory cannot be inside source root: {stage_dir}")
+    existed_before = stage_dir.exists()
+    if existed_before:
         if any(stage_dir.iterdir()):
             raise ValueError(f"Stage directory already exists and is not empty: {stage_dir}")
     else:
         stage_dir.mkdir(parents=True, exist_ok=True)
-    for dp, dirnames, filenames in os.walk(src_root, topdown=True, followlinks=False):
+    src_sha, _, _ = compute_tree_sha256(src_resolved)
+    target_sha = expected_sha if expected_sha is not None else src_sha
+    if src_sha != target_sha:
+        if not existed_before:
+            shutil.rmtree(stage_dir, ignore_errors=True)
+        raise ValueError(f"Source tree SHA-256 mismatch before staging (TOCTOU): expected {target_sha}, got {src_sha}")
+    for dp, dirnames, filenames in os.walk(src_resolved, topdown=True, followlinks=False):
         p = Path(dp)
         dirnames[:] = sorted(
             d for d in dirnames
@@ -653,11 +668,21 @@ def stage_clean_copy(src_root: Path, stage_dir: Path) -> Tuple[Path, str]:
             full = p / fn
             if full.is_symlink() or not full.is_file():
                 continue
-            rel = full.relative_to(src_root)
+            rel = full.relative_to(src_resolved)
             dst = stage_dir / rel
             if not _ensure_within(stage_dir, dst):
                 raise ValueError(f"Staging path escape blocked: {rel}")
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(full, dst)
-    tree_sha, _, _ = compute_tree_sha256(stage_dir)
-    return stage_dir, tree_sha
+    staged_sha, _, _ = compute_tree_sha256(stage_dir)
+    if staged_sha != target_sha:
+        if not existed_before:
+            shutil.rmtree(stage_dir, ignore_errors=True)
+        else:
+            for child in list(stage_dir.iterdir()):
+                if child.is_dir() and not child.is_symlink():
+                    shutil.rmtree(child, ignore_errors=True)
+                else:
+                    child.unlink(missing_ok=True)
+        raise ValueError(f"Staged tree SHA-256 mismatch (TOCTOU): expected {target_sha}, got {staged_sha}")
+    return stage_dir, staged_sha

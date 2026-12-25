@@ -1,6 +1,6 @@
 # AGY Agent Harness (v3.8.0)
 
-Post-trust deterministic safety guardrails, multi-file anti-drift verification, L2 memory hydration, and telemetry self-auditing packaged as a single Antigravity 2.43.1+ global plugin — **zero third-party dependencies** (pure Python 3.9+ stdlib) and lean always-on rules (7 lines / ~1.8 KB / ~520 tokens per turn). Complements native AGY Workspace Trust (Restricted Mode), `/btw`, `/rewind`, and per-turn `/diff`.
+Post-trust deterministic safety guardrails, multi-file anti-drift verification, L2 memory hydration, and telemetry self-auditing packaged as a single Antigravity 2.43.1+ global plugin — **zero third-party dependencies** (pure Python 3.9+ stdlib) and lean always-on rules (7 lines / ~1.7 KB / ~485 tokens per turn). Complements native AGY Workspace Trust (Restricted Mode), `/btw`, `/rewind`, and per-turn `/diff`.
 
 ## Included Components
 - **Lean & Conditional Rules (`rules/`)**:
@@ -14,7 +14,7 @@ Post-trust deterministic safety guardrails, multi-file anti-drift verification, 
   - `PostToolUse` (`stop_verify.py --post-tool`): Worktree-scoped dirty marker and instant syntax validation for modified harness configs/scripts.
   - `Stop` (`stop_verify.py`): Static Python AST duplicate-definition & duplicate-key checks, `.mjs`/`.cjs`/`.json` validation, empty-repo / root-commit / `--amend` safe anti-reward-hacking diff gate (catches deleted test files & newly added `@ts-ignore`/`pytest.mark.skip`), Trust-Gate cross-file typecheckers (`tsc`, `pyright`, `cargo check`, `go vet`), and container-first verification.
 - **External User & Project Configuration (`scripts/harness_config.py`)**:
-  - Global user config (`~/.gemini/config/agy-harness.json`) survives plugin upgrades untouched and is anti-tamper protected. Supports `language` (`"en"` | `"zh-HK"`), `context_window_tokens`, `context_warn_tokens`, `context_crit_tokens`, `blind_review_threshold`, `max_agents_md_lines`, `extra_secret_filenames`, `extra_secret_patterns`, and allowlisted `disable_checks`.
+  - Global user config (`~/.gemini/config/agy-harness.json`) survives plugin upgrades untouched and is anti-tamper protected. Supports `language` (`"en"` | `"zh-HK"` | `"zh-TW"` | `"zh-CN"` | `"ja"` | `"ko"` | `"es"` | `"de"` | `"fr"`), `context_window_tokens`, `context_warn_tokens`, `context_crit_tokens`, `blind_review_threshold`, `max_agents_md_lines`, `extra_secret_filenames`, `extra_secret_patterns`, and allowlisted `disable_checks`.
   - Project config (`.agy-harness.json`) is strictly monotonic: repos can add `extra_secret_filenames` / `extra_secret_patterns` or tune `blind_review_threshold`, but can never disable security checks or execute host commands.
 - **Diagnostics & Knowledge Base (`scripts/` + `knowledge/`)**:
   - `harness_doctor.py`: Unified health watchdog (`--fix` self-heals FTS5 KB, missing `context-mode` `node_modules` via `npm ci`, and script permissions) plus `SessionStart` silent-crash visibility.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Skill Guard v3.0 — Enterprise-Grade Zero-Dependency Security Scanner for AI Skills & MCP.
+"""Skill Guard v3.1 — Enterprise-Grade Zero-Dependency Security Scanner for AI Skills & MCP.
 
 Python 3.9+ standard library only (macOS, Linux, Windows).
 Five layered defense engines:
@@ -511,7 +511,7 @@ def scan_target(
                 meta["staged"] = False
                 meta["stage_refused_reason"] = "Blocked verdict (fail-closed); pass --keep-blocked-stage only for forensics"
             else:
-                staged_path, staged_sha = stage_clean_copy(scan_root, Path(stage_dir))
+                staged_path, staged_sha = stage_clean_copy(scan_root, Path(stage_dir), expected_sha=tree_sha)
                 meta["staged"] = True
                 meta["staged_path"] = str(staged_path)
                 meta["staged_tree_sha256"] = staged_sha
@@ -660,7 +660,7 @@ def _load_mcp_inventory_from_args(args: argparse.Namespace) -> Dict[str, Any]:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="skill_guard.py",
-        description="Skill Guard v3.0 — Enterprise zero-dependency security scanner & MCP anti-rug-pull gate.",
+        description="Skill Guard v3.1 — Enterprise zero-dependency security scanner & MCP anti-rug-pull gate.",
     )
     sub = parser.add_subparsers(dest="command")
 

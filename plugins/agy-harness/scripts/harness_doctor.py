@@ -20,6 +20,7 @@ import filecmp
 import json
 import os
 import py_compile
+import re
 import shutil
 import subprocess
 import sys
@@ -52,12 +53,21 @@ CORE_MCP_PLUGINS = (
 IGNORE_NAMES = {
     ".DS_Store",
     "__pycache__",
+    "*.pyc",
     "node_modules",
     ".venv",
+    "venv",
     "dist",
     ".git",
+    "Thumbs.db",
 }
-SAFE_RUNTIME_DOTFILES = {".DS_Store", ".git", ".venv", ".pytest_cache", ".ruff_cache"}
+SAFE_RUNTIME_DOTFILES = {".DS_Store", ".git", ".venv", ".pytest_cache", ".ruff_cache", "Thumbs.db"}
+
+
+def _is_ignored_name(name: str, extra: set[str] | None = None) -> bool:
+    if name in IGNORE_NAMES or (extra and name in extra):
+        return True
+    return name.endswith(".pyc")
 
 
 def compare_trees(src: Path, dst: Path, root_ignore: set[str] | None = None) -> list[str]:
@@ -69,27 +79,35 @@ def compare_trees(src: Path, dst: Path, root_ignore: set[str] | None = None) -> 
         if not a.is_dir() or not b.is_dir():
             diffs.append(f"missing dir: {rel or a.name}")
             return
+        extra = root_ignore if rel == "" else None
         dcmp = filecmp.dircmp(a, b, ignore=top_ignore if rel == "" else base_ignore)
         for name in dcmp.left_only:
-            diffs.append(f"only in source: {rel}{name}")
+            if not _is_ignored_name(name, extra):
+                diffs.append(f"only in source: {rel}{name}")
         for name in dcmp.right_only:
-            if name in SAFE_RUNTIME_DOTFILES:
+            if name in SAFE_RUNTIME_DOTFILES or _is_ignored_name(name, extra):
                 continue
             diffs.append(f"only in installed: {rel}{name}")
         for name in dcmp.diff_files:
-            diffs.append(f"modified: {rel}{name}")
+            if not _is_ignored_name(name, extra):
+                diffs.append(f"modified: {rel}{name}")
         for name in dcmp.same_files:
+            if _is_ignored_name(name, extra):
+                continue
             try:
                 if not filecmp.cmp(a / name, b / name, shallow=False):
                     diffs.append(f"modified(content): {rel}{name}")
             except OSError:
                 diffs.append(f"unreadable: {rel}{name}")
         for name in dcmp.common_funny:
-            diffs.append(f"type-mismatch: {rel}{name}")
+            if not _is_ignored_name(name, extra):
+                diffs.append(f"type-mismatch: {rel}{name}")
         for name in dcmp.funny_files:
-            diffs.append(f"uncomparable: {rel}{name}")
+            if not _is_ignored_name(name, extra):
+                diffs.append(f"uncomparable: {rel}{name}")
         for sub in dcmp.common_dirs:
-            _walk(a / sub, b / sub, f"{rel}{sub}/")
+            if not _is_ignored_name(sub, extra):
+                _walk(a / sub, b / sub, f"{rel}{sub}/")
 
     _walk(src, dst)
     return diffs
@@ -114,15 +132,31 @@ def discover_parity_plugins(workspace: Path) -> list[str]:
 def _load_plugins_enabled_map(target_plugins_dir: Path) -> dict[str, Any] | None:
     cfg_file = target_plugins_dir.parent / "config.json"
     try:
-        cfg_data = json.loads(cfg_file.read_text(encoding="utf-8"))
+        cfg_data = json.loads(cfg_file.read_text(encoding="utf-8", errors="replace"))
         raw_map = cfg_data.get("plugins") if isinstance(cfg_data, dict) else None
         return raw_map if isinstance(raw_map, dict) else None
     except (PermissionError, OSError, json.JSONDecodeError):
         return None
 
 
-def _is_delegated_ctx_hooks_diff(src_dir: Path, dst_dir: Path, target_plugins_dir: Path) -> bool:
-    """Allow installed context-mode/hooks.json to differ solely by enabled=false when delegating agy-harness is active."""
+_PY_CMD_RE = re.compile(r"^(?:py\s+-3|python3|python)(?=\s|$)")
+
+
+def _normalize_hook_commands(obj: Any) -> Any:
+    if isinstance(obj, dict):
+        out: dict[str, Any] = {}
+        for k, v in obj.items():
+            if k == "command" and isinstance(v, str):
+                out[k] = _PY_CMD_RE.sub("python3", v.strip())
+            else:
+                out[k] = _normalize_hook_commands(v)
+        return out
+    if isinstance(obj, list):
+        return [_normalize_hook_commands(item) for item in obj]
+    return obj
+
+
+def _is_delegating_harness_active(target_plugins_dir: Path) -> bool:
     harness_dir = target_plugins_dir / "agy-harness"
     ptg = harness_dir / "scripts" / "pre_tool_guard.py"
     if not (harness_dir / "plugin.json").is_file() or not ptg.is_file():
@@ -130,23 +164,52 @@ def _is_delegated_ctx_hooks_diff(src_dir: Path, dst_dir: Path, target_plugins_di
     if not _is_plugin_enabled(harness_dir, _load_plugins_enabled_map(target_plugins_dir)):
         return False
     try:
-        if "_check_sibling_context_mode" not in ptg.read_text(encoding="utf-8", errors="ignore"):
-            return False
-        src_obj = json.loads((src_dir / "hooks.json").read_text(encoding="utf-8"))
-        dst_obj = json.loads((dst_dir / "hooks.json").read_text(encoding="utf-8"))
-        if not isinstance(src_obj, dict) or not isinstance(dst_obj, dict):
-            return False
-        s_guard = src_obj.get("context-mode-antigravity-guard")
-        d_guard = dst_obj.get("context-mode-antigravity-guard")
-        if not isinstance(s_guard, dict) or not isinstance(d_guard, dict):
-            return False
-        if d_guard.get("enabled") is not False:
-            return False
-        norm_dst = json.loads(json.dumps(dst_obj))
-        norm_dst["context-mode-antigravity-guard"]["enabled"] = s_guard.get("enabled", True)
-        return norm_dst == src_obj
-    except Exception:
+        return "_check_sibling_context_mode" in ptg.read_text(encoding="utf-8", errors="replace")
+    except OSError:
         return False
+
+
+def _hooks_json_equivalent(
+    src_dir: Path, dst_dir: Path, plugin_name: str, target_plugins_dir: Path
+) -> tuple[bool, bool]:
+    """Return (equivalent, delegated_ctx_hook) allowing Python command normalization & valid ctx delegation."""
+    try:
+        src_obj = json.loads((src_dir / "hooks.json").read_text(encoding="utf-8", errors="replace"))
+        dst_obj = json.loads((dst_dir / "hooks.json").read_text(encoding="utf-8", errors="replace"))
+    except Exception:
+        return False, False
+    if not isinstance(src_obj, dict) or not isinstance(dst_obj, dict):
+        return False, False
+
+    norm_src = _normalize_hook_commands(src_obj)
+    norm_dst = _normalize_hook_commands(dst_obj)
+    if norm_dst == norm_src:
+        return True, False
+
+    if plugin_name == "context-mode" and _is_delegating_harness_active(target_plugins_dir):
+        s_guard = norm_src.get("context-mode-antigravity-guard")
+        d_guard = norm_dst.get("context-mode-antigravity-guard")
+        if isinstance(s_guard, dict) and isinstance(d_guard, dict) and d_guard.get("enabled") is False:
+            d_guard["enabled"] = s_guard.get("enabled", True)
+            if norm_dst == norm_src:
+                return True, True
+    return False, False
+
+
+def _is_valid_locale_agents_md(src_dir: Path, dst_dir: Path) -> bool:
+    """Allow installed rules/AGENTS.md to match any valid locale pack in src_dir/locales/AGENTS.<lang>.md."""
+    dst_agents = dst_dir / "rules" / "AGENTS.md"
+    locales_dir = src_dir / "locales"
+    if not dst_agents.is_file() or not locales_dir.is_dir():
+        return False
+    try:
+        dst_bytes = dst_agents.read_bytes()
+        for loc_file in locales_dir.glob("AGENTS.*.md"):
+            if loc_file.is_file() and loc_file.read_bytes() == dst_bytes:
+                return True
+    except OSError:
+        return False
+    return False
 
 
 def check_parity(workspace: Path, plugins_dir: Path | None = None) -> tuple[bool, str]:
@@ -167,9 +230,15 @@ def check_parity(workspace: Path, plugins_dir: Path | None = None) -> tuple[bool
             issues.append(f"{name}: not installed in {dst}")
             continue
         diffs = compare_trees(src, dst)
-        if name == "context-mode" and diffs == ["modified: hooks.json"] and _is_delegated_ctx_hooks_diff(src, dst, target_plugins_dir):
-            diffs = []
-            delegated_note = " (context-mode hook delegated)"
+        if any(d in ("modified: hooks.json", "modified(content): hooks.json") for d in diffs):
+            eq, delegated = _hooks_json_equivalent(src, dst, name, target_plugins_dir)
+            if eq:
+                diffs = [d for d in diffs if d not in ("modified: hooks.json", "modified(content): hooks.json")]
+                if delegated:
+                    delegated_note = " (context-mode hook delegated)"
+        if any(d in ("modified: rules/AGENTS.md", "modified(content): rules/AGENTS.md") for d in diffs):
+            if _is_valid_locale_agents_md(src, dst):
+                diffs = [d for d in diffs if d not in ("modified: rules/AGENTS.md", "modified(content): rules/AGENTS.md")]
         if diffs:
             issues.append(f"{name}: {', '.join(diffs[:4])}" + (f" (+{len(diffs)-4})" if len(diffs) > 4 else ""))
     if issues:
@@ -193,7 +262,7 @@ def check_syntax(plugins_dir: Path | None = None) -> tuple[bool, str]:
             jf = root / rel
             if jf.is_file():
                 try:
-                    json.loads(jf.read_text(encoding="utf-8"))
+                    json.loads(jf.read_text(encoding="utf-8", errors="replace"))
                 except Exception as exc:
                     errors.append(f"{root.name}/{rel}: {exc}")
         scripts_dir = root / "scripts"
@@ -338,12 +407,65 @@ def _is_plugin_enabled(pdir: Path, plugins_map: dict[str, Any] | None) -> bool:
     pjson = pdir / "plugin.json"
     if pjson.is_file():
         try:
-            pdata = json.loads(pjson.read_text(encoding="utf-8"))
+            pdata = json.loads(pjson.read_text(encoding="utf-8", errors="replace"))
             if isinstance(pdata, dict) and pdata.get("disabled") is True:
                 return False
         except Exception:
             pass
     return True
+
+
+_MIN_NODE_VERSION = (24, 15, 0)
+
+
+def _check_node_version(node_bin: str) -> tuple[bool, str]:
+    try:
+        proc = subprocess.run(
+            [node_bin, "--version"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=5,
+        )
+        raw = proc.stdout.strip()
+        m = re.match(r"^v?(\d+)\.(\d+)\.(\d+)", raw)
+        if not m:
+            return False, f"unparseable Node version ({raw or proc.stderr.strip()})"
+        ver = (int(m.group(1)), int(m.group(2)), int(m.group(3)))
+        if ver < _MIN_NODE_VERSION:
+            req = ".".join(str(x) for x in _MIN_NODE_VERSION)
+            return False, f"Node {raw} < v{req} required"
+        return True, raw
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return False, f"node --version failed ({exc})"
+
+
+def _context_mode_entrypoint_exists(pdir: Path) -> bool:
+    pkg_dir = pdir / "node_modules" / "context-mode"
+    if not pkg_dir.is_dir() or pkg_dir.is_symlink():
+        return False
+    if (pkg_dir / "server.mjs").is_file():
+        return True
+    pkg_json = pkg_dir / "package.json"
+    if pkg_json.is_file():
+        try:
+            meta = json.loads(pkg_json.read_text(encoding="utf-8", errors="replace"))
+            if isinstance(meta, dict):
+                cands: list[str] = []
+                if isinstance(meta.get("main"), str):
+                    cands.append(meta["main"])
+                bin_val = meta.get("bin")
+                if isinstance(bin_val, str):
+                    cands.append(bin_val)
+                elif isinstance(bin_val, dict):
+                    cands.extend(v for v in bin_val.values() if isinstance(v, str))
+                for rel in cands:
+                    if rel and not Path(rel).is_absolute() and (pkg_dir / rel).is_file():
+                        return True
+        except (OSError, ValueError):
+            pass
+    return False
 
 
 def check_mcp_runtime(
@@ -359,7 +481,7 @@ def check_mcp_runtime(
     plugins_map: dict[str, Any] | None = None
     mode = "all-enabled"
     try:
-        cfg_data = json.loads(cfg_file.read_text(encoding="utf-8"))
+        cfg_data = json.loads(cfg_file.read_text(encoding="utf-8", errors="replace"))
         raw_map = cfg_data.get("plugins") if isinstance(cfg_data, dict) else None
         if isinstance(raw_map, dict):
             plugins_map = raw_map
@@ -383,6 +505,7 @@ def check_mcp_runtime(
     issues: list[str] = []
     checked_servers = 0
     checked_plugins: list[str] = []
+    node_version_cache: dict[str, tuple[bool, str]] = {}
 
     for pdir in candidate_dirs:
         name = pdir.name
@@ -391,7 +514,7 @@ def check_mcp_runtime(
             continue
         checked_plugins.append(name)
         try:
-            mcp_data = json.loads(mcp_file.read_text(encoding="utf-8"))
+            mcp_data = json.loads(mcp_file.read_text(encoding="utf-8", errors="replace"))
         except Exception as exc:
             issues.append(f"{name}: invalid mcp_config.json ({exc})")
             continue
@@ -399,6 +522,9 @@ def check_mcp_runtime(
         if not isinstance(servers, dict):
             issues.append(f"{name}: mcp_config.json missing mcpServers")
             continue
+
+        if name == "context-mode" and not _context_mode_entrypoint_exists(pdir):
+            issues.append(f"{name}: missing node_modules/context-mode entrypoint (run npm ci or --fix)")
 
         for srv_name, spec in servers.items():
             if not isinstance(spec, dict):
@@ -411,14 +537,26 @@ def check_mcp_runtime(
                 issues.append(f"{name}/{srv_name}: missing command")
                 continue
             cmd = _expand_plugin_vars(raw_cmd, pdir)
+            resolved_bin: str | None = None
             if "/" in cmd or "\\" in cmd:
                 cmd_path = Path(cmd)
                 if not cmd_path.is_file():
                     issues.append(f"{name}/{srv_name}: missing binary {cmd}")
                 elif os.name != "nt" and not os.access(cmd_path, os.X_OK):
                     issues.append(f"{name}/{srv_name}: not executable {cmd}")
-            elif not _which_command(cmd):
-                issues.append(f"{name}/{srv_name}: command not found in PATH ({cmd})")
+                else:
+                    resolved_bin = str(cmd_path)
+            else:
+                resolved_bin = _which_command(cmd)
+                if not resolved_bin:
+                    issues.append(f"{name}/{srv_name}: command not found in PATH ({cmd})")
+
+            if resolved_bin and Path(cmd).stem.lower() == "node":
+                if resolved_bin not in node_version_cache:
+                    node_version_cache[resolved_bin] = _check_node_version(resolved_bin)
+                nv_ok, nv_detail = node_version_cache[resolved_bin]
+                if not nv_ok:
+                    issues.append(f"{name}/{srv_name}: {nv_detail}")
 
             args_list = spec.get("args")
             if isinstance(args_list, list):
@@ -440,13 +578,13 @@ def check_hygiene(workspace: Path) -> tuple[bool, str]:
     ok = True
     agents = workspace / "AGENTS.md"
     if agents.is_file():
-        cnt = len(agents.read_text(encoding="utf-8").splitlines())
+        cnt = len(agents.read_text(encoding="utf-8", errors="replace").splitlines())
         notes.append(f"AGENTS.md={cnt}L")
         if cnt >= 150:
             ok = False
     prog = workspace / "progress.md"
     if prog.is_file():
-        cnt = len(prog.read_text(encoding="utf-8").splitlines())
+        cnt = len(prog.read_text(encoding="utf-8", errors="replace").splitlines())
         notes.append(f"progress.md={cnt}L")
         if cnt > 120:
             ok = False
@@ -477,8 +615,9 @@ def check_version_drift() -> tuple[bool, str]:
     readme = PLUGIN_ROOT / "README.md"
     if not pjson.is_file() or not readme.is_file():
         return True, "skip"
-    ver = str(json.loads(pjson.read_text(encoding="utf-8")).get("version") or "").strip()
-    header = readme.read_text(encoding="utf-8").splitlines()[0] if readme.read_text(encoding="utf-8").splitlines() else ""
+    ver = str(json.loads(pjson.read_text(encoding="utf-8", errors="replace")).get("version") or "").strip()
+    readme_lines = readme.read_text(encoding="utf-8", errors="replace").splitlines()
+    header = readme_lines[0] if readme_lines else ""
     if ver and ver not in header:
         return False, f"version drift: plugin.json={ver} vs README='{header}'"
     return True, f"v{ver} aligned"
@@ -489,25 +628,19 @@ MANAGED_FIX_PLUGINS = ("agy-harness", "context-mode", "skill-guard")
 
 def apply_fixes(workspace: Path, plugins_dir: Path) -> list[dict[str, Any]]:
     """Self-healing actions for `--fix` (strictly scoped to managed plugins under `plugins_dir`):
-    1. Rebuild/verify FTS5 KB index (and clear any stale .sqlite/.db index artifacts).
+    1. Verify in-memory FTS5 KB index via `kb_search.py stats --json`.
     2. Run `npm ci` for installed `context-mode` when `node_modules` is missing.
     3. Repair missing executable permissions on managed plugin scripts (POSIX).
     """
     actions: list[dict[str, Any]] = []
 
-    # 1. Rebuild FTS5 KB index (prefer installed plugins_dir; fall back to PLUGIN_ROOT only if absent)
+    # 1. Verify in-memory FTS5 KB index (prefer installed plugins_dir; fall back to PLUGIN_ROOT only if absent)
     kb_script = PLUGIN_ROOT / "scripts" / "kb_search.py"
     installed_kb = plugins_dir / "agy-harness" / "knowledge"
-    kb_dir = installed_kb if installed_kb.is_dir() else (PLUGIN_ROOT / "knowledge")
-    if kb_script.is_file() and kb_dir.is_dir():
-        removed_stale = 0
-        for stale_ext in ("*.sqlite", "*.sqlite3", "*.db"):
-            for stale in kb_dir.glob(stale_ext):
-                try:
-                    stale.unlink()
-                    removed_stale += 1
-                except OSError:
-                    pass
+    kb_dir = installed_kb if installed_kb.exists() else (PLUGIN_ROOT / "knowledge")
+    if kb_dir.is_symlink():
+        actions.append({"name": "kb_fts5_rebuild", "ok": False, "detail": "refusing symlinked knowledge directory"})
+    elif kb_script.is_file() and kb_dir.is_dir():
         try:
             proc = subprocess.run(
                 [sys.executable, str(kb_script), "--kb-dir", str(kb_dir), "stats", "--json"],
@@ -520,8 +653,7 @@ def apply_fixes(workspace: Path, plugins_dir: Path) -> list[dict[str, Any]]:
             if proc.returncode == 0:
                 info = json.loads(proc.stdout)
                 sec_cnt = info.get("sections_count", 0)
-                extra = f", cleared {removed_stale} stale db" if removed_stale else ""
-                actions.append({"name": "kb_fts5_rebuild", "ok": True, "detail": f"{kb_dir.parent.name}/knowledge ({sec_cnt} sections{extra})"})
+                actions.append({"name": "kb_fts5_rebuild", "ok": True, "detail": f"{kb_dir.parent.name}/knowledge ({sec_cnt} sections)"})
             else:
                 actions.append({"name": "kb_fts5_rebuild", "ok": False, "detail": (proc.stderr or proc.stdout).strip()[:120] or f"exit {proc.returncode}"})
         except (OSError, subprocess.TimeoutExpired, ValueError) as exc:
@@ -531,8 +663,13 @@ def apply_fixes(workspace: Path, plugins_dir: Path) -> list[dict[str, Any]]:
 
     # 2. Run `npm ci` for context-mode when node_modules is missing
     ctx_dir = plugins_dir / "context-mode"
-    if ctx_dir.is_dir() and (ctx_dir / "package.json").is_file():
-        if (ctx_dir / "node_modules").is_dir():
+    if ctx_dir.is_symlink():
+        actions.append({"name": "context_mode_npm_ci", "ok": False, "detail": "refusing symlinked context-mode directory"})
+    elif ctx_dir.is_dir() and (ctx_dir / "package.json").is_file():
+        nm_dir = ctx_dir / "node_modules"
+        if nm_dir.is_symlink():
+            actions.append({"name": "context_mode_npm_ci", "ok": False, "detail": "refusing symlinked node_modules directory"})
+        elif nm_dir.is_dir():
             actions.append({"name": "context_mode_npm_ci", "ok": True, "detail": "already present (node_modules exists)"})
         elif not (ctx_dir / "package-lock.json").is_file():
             actions.append({"name": "context_mode_npm_ci", "ok": False, "detail": "package-lock.json missing (required for npm ci)"})
@@ -568,7 +705,9 @@ def apply_fixes(workspace: Path, plugins_dir: Path) -> list[dict[str, Any]]:
         scan_roots = [
             plugins_dir / name
             for name in MANAGED_FIX_PLUGINS
-            if (plugins_dir / name).is_dir() and (plugins_dir / name / "plugin.json").is_file()
+            if not (plugins_dir / name).is_symlink()
+            and (plugins_dir / name).is_dir()
+            and (plugins_dir / name / "plugin.json").is_file()
         ]
 
         fixed_count = 0
@@ -583,6 +722,8 @@ def apply_fixes(workspace: Path, plugins_dir: Path) -> list[dict[str, Any]]:
             "skill-library/*/scripts/*.sh",
         )
         for root in scan_roots:
+            if root.is_symlink():
+                continue
             for glob_pat in patterns:
                 for fpath in sorted(root.glob(glob_pat)):
                     if not fpath.is_file() or fpath.is_symlink():

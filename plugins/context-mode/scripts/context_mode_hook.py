@@ -41,9 +41,31 @@ BOUNDING_PIPE_RE = re.compile(
 )
 STDOUT_REDIR_RE = re.compile(r"(?:^|[^0-9<])>{1,2}\s*[^\s&]")
 HEREDOC_START_RE = re.compile(r"(?:^|[\s;|&(])<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1(?=\s*(?:$|[;&|)#><]|2>))")
-BYPASS_PREFIX_RE = re.compile(r"^\s*(?:env\s+)?CTX_HOOK_BYPASS=1(?:\s+|$)")
+BYPASS_PREFIX_RE = re.compile(r"^\s*(?:(?:env\s+)?CTX_HOOK_BYPASS=1(?:\s+|$)|\$env:CTX_HOOK_BYPASS=(?:'1'|\"1\"|1)\s*;\s*)")
 PS_GC_BOUNDED_RE = re.compile(r"(?:^|\s)-(?:TotalCount|Head|First|Tail|Last)(?:\s+|:)\d+\b", re.IGNORECASE)
 PS_GC_VALUE_FLAGS = {"-encoding", "-delimiter", "-readcount", "-totalcount", "-tail", "-head", "-first", "-last"}
+_WIN_PATH_PREFIX_RE = re.compile(r"(?:^|[\s\"'=])[A-Za-z]:\\|\\\\")
+_ZH_HK_ALIASES = frozenset({"zh-hk", "yue", "cantonese"})
+
+
+def _is_zh_hk() -> bool:
+    env_lang = os.environ.get("AGY_HARNESS_LANG", "").strip().lower().replace("_", "-")
+    if env_lang:
+        return env_lang in _ZH_HK_ALIASES
+    override = os.environ.get("AGY_HARNESS_CONFIG", "").strip()
+    cfg_path = Path(override).expanduser() if override else (Path.home() / ".gemini" / "config" / "agy-harness.json")
+    try:
+        data = json.loads(cfg_path.read_text(encoding="utf-8", errors="replace"))
+        if isinstance(data, dict):
+            raw = str(data.get("language") or "").strip().lower().replace("_", "-")
+            return raw in _ZH_HK_ALIASES
+    except (OSError, ValueError):
+        pass
+    return False
+
+
+def _msg(en: str, zh_hk: str) -> str:
+    return zh_hk if _is_zh_hk() else en
 
 
 def _strip_quotes(text: str) -> str:
@@ -79,7 +101,9 @@ def _split_shell_chains(cmd: str) -> list[str]:
     buf: list[str] = []
     in_sq = False
     in_dq = False
+    dq_buf_start = -1
     escape = False
+    is_nt = os.name == "nt"
     i = 0
     n = len(cleaned)
     while i < n:
@@ -90,6 +114,11 @@ def _split_shell_chains(cmd: str) -> list[str]:
             i += 1
             continue
         if ch == "\\" and not in_sq:
+            ctx_slice = "".join(buf[dq_buf_start:]) if (in_dq and dq_buf_start >= 0) else "".join(buf)
+            if is_nt or _WIN_PATH_PREFIX_RE.search(ctx_slice):
+                buf.append(ch)
+                i += 1
+                continue
             buf.append(ch)
             escape = True
             i += 1
@@ -101,6 +130,7 @@ def _split_shell_chains(cmd: str) -> list[str]:
             continue
         if ch == '"' and not in_sq:
             in_dq = not in_dq
+            dq_buf_start = len(buf) if in_dq else -1
             buf.append(ch)
             i += 1
             continue
@@ -224,10 +254,13 @@ def _has_existing_file_arg(seg: str, effective_cwd: str | None, *, is_search_cmd
         p = _resolve_path(raw, effective_cwd)
         if p is None:
             continue
-        if p.is_dir():
-            return False
-        if p.is_file():
-            found_file = True
+        try:
+            if p.is_dir():
+                return False
+            if p.is_file():
+                found_file = True
+        except OSError:
+            continue
     return found_file
 
 
@@ -238,19 +271,25 @@ def _check_single_segment(seg: str, effective_cwd: str | None) -> str | None:
     # 1. Unbounded git log
     if re.search(r"^(?:env\s+\S+=\S+\s+)*git(?:\s+-C\s+(?:\"[^\"]+\"|'[^']+'|\S+))?\s+log\b", seg):
         if not re.search(r"(?:^|\s)(?:-\d+|-n\s*\d+|--max-count(?:=|\s)\d+|--stat|--shortstat|--name-only)", seg):
-            return (
+            return _msg(
+                "[context-mode throttle] Unbounded `git log` may flood L1 context. "
+                "Use `ctx_execute` to filter/summarize, or bound with `-n 30 --oneline` / `--stat` "
+                "(prefix `CTX_HOOK_BYPASS=1`, or PowerShell `$env:CTX_HOOK_BYPASS='1'`, if full output is required).",
                 "[context-mode 輸出截流] 偵測到無上限 `git log`，直接跑會塞爆 L1 上下文。"
                 "請改用 `ctx_execute` 過濾摘要，或加 `-n 30 --oneline` / `--stat` 截流後再執行"
-                "（確需全量可於指令開頭加 `CTX_HOOK_BYPASS=1`）。"
+                "（確需全量可於指令開頭加 `CTX_HOOK_BYPASS=1`，PowerShell 用 `$env:CTX_HOOK_BYPASS='1'`）。",
             )
 
     # 2. Unbounded git diff
     if re.search(r"^(?:env\s+\S+=\S+\s+)*git(?:\s+-C\s+(?:\"[^\"]+\"|'[^']+'|\S+))?\s+diff\b", seg):
         if not re.search(r"(?:^|\s)(?:--stat|--shortstat|--numstat|--name-only|--name-status|--summary|--\s+\S)", seg):
             if not _has_existing_file_arg(seg, effective_cwd, is_search_cmd=False):
-                return (
+                return _msg(
+                    "[context-mode throttle] Unbounded `git diff` may emit massive output. "
+                    "Add `--stat` first or filter via `ctx_execute` "
+                    "(prefix `CTX_HOOK_BYPASS=1`, or PowerShell `$env:CTX_HOOK_BYPASS='1'`, if full diff is required).",
                     "[context-mode 輸出截流] 偵測到無上限 `git diff`，直接跑容易爆出幾萬字 Diff。"
-                    "請先加 `--stat` 睇改動範圍，或用 `ctx_execute` 過濾摘要（確需全量可於指令開頭加 `CTX_HOOK_BYPASS=1`）。"
+                    "請先加 `--stat` 睇改動範圍，或用 `ctx_execute` 過濾摘要（確需全量可於指令開頭加 `CTX_HOOK_BYPASS=1`，PowerShell 用 `$env:CTX_HOOK_BYPASS='1'`）。",
                 )
 
     # 3. Unbounded or streaming docker logs (check -f/--follow ONLY after `logs`)
@@ -258,22 +297,30 @@ def _check_single_segment(seg: str, effective_cwd: str | None) -> str | None:
     if m_dlog_chk:
         after_logs = m_dlog_chk.group(1)
         if re.search(r"(?:^|\s)(?:-f\b|--follow\b)", after_logs):
-            return (
+            return _msg(
+                "[context-mode throttle] `docker logs -f/--follow` streams indefinitely and hangs the command. "
+                "Remove `-f` and use `--tail 100`.",
                 "[context-mode 輸出截流] 偵測到 `docker logs -f/--follow` 持續串流，會令指令永久掛起。"
-                "請移除 `-f` 並改用 `--tail 100`。"
+                "請移除 `-f` 並改用 `--tail 100`。",
             )
         if not re.search(r"(?:^|\s)(?:--tail(?:=|\s)\d+|-n\s*\d+)", after_logs):
-            return (
+            return _msg(
+                "[context-mode throttle] Unbounded `docker logs` may emit massive old logs. "
+                "Add `--tail 100` or filter via `ctx_execute` "
+                "(prefix `CTX_HOOK_BYPASS=1`, or PowerShell `$env:CTX_HOOK_BYPASS='1'`, if full logs are required).",
                 "[context-mode 輸出截流] 偵測到無上限 `docker logs`，容易吐出海量舊日誌。"
-                "請加 `--tail 100` 或改用 `ctx_execute` 摘要過濾（確需全量可於指令開頭加 `CTX_HOOK_BYPASS=1`）。"
+                "請加 `--tail 100` 或改用 `ctx_execute` 摘要過濾（確需全量可於指令開頭加 `CTX_HOOK_BYPASS=1`，PowerShell 用 `$env:CTX_HOOK_BYPASS='1'`）。",
             )
 
     # 4. Unbounded find
     if re.search(r"^find\s+", seg):
         if not re.search(r"(?:^|\s)(?:-maxdepth\s+[1-4]\b|-quit\b)", seg):
-            return (
+            return _msg(
+                "[context-mode throttle] Unbounded recursive `find`. "
+                "Add `-maxdepth 3` / `| head -n 50` or filter via `ctx_execute` "
+                "(prefix `CTX_HOOK_BYPASS=1`, or PowerShell `$env:CTX_HOOK_BYPASS='1'`, if full output is required).",
                 "[context-mode 輸出截流] 偵測到無上限 `find` 遞迴掃描。"
-                "請加 `-maxdepth 3` / `| head -n 50`，或改用 `ctx_execute` 過濾（確需全量可於指令開頭加 `CTX_HOOK_BYPASS=1`）。"
+                "請加 `-maxdepth 3` / `| head -n 50`，或改用 `ctx_execute` 過濾（確需全量可於指令開頭加 `CTX_HOOK_BYPASS=1`，PowerShell 用 `$env:CTX_HOOK_BYPASS='1'`）。",
             )
 
     # 5. Unbounded recursive grep / rg
@@ -283,17 +330,22 @@ def _check_single_segment(seg: str, effective_cwd: str | None) -> str | None:
             seg,
         ):
             if not _has_existing_file_arg(seg, effective_cwd, is_search_cmd=True):
-                return (
+                return _msg(
+                    "[context-mode throttle] Unbounded recursive search (`grep -r` / `rg`). "
+                    "Add `| head -n 50` / `-l` / `-c` / `--max-depth 2` or filter via `ctx_execute` "
+                    "(prefix `CTX_HOOK_BYPASS=1`, or PowerShell `$env:CTX_HOOK_BYPASS='1'`, if full output is required).",
                     "[context-mode 輸出截流] 偵測到無上限遞迴搜尋（`grep -r` / `rg`）。"
-                    "請加 `| head -n 50` / `-l` / `-c` / `--max-depth 2`，或改用 `ctx_execute` 過濾（確需全量可於指令開頭加 `CTX_HOOK_BYPASS=1`）。"
+                    "請加 `| head -n 50` / `-l` / `-c` / `--max-depth 2`，或改用 `ctx_execute` 過濾（確需全量可於指令開頭加 `CTX_HOOK_BYPASS=1`，PowerShell 用 `$env:CTX_HOOK_BYPASS='1'`）。",
                 )
 
     # 6. Unbounded ls -R / tree
     if re.search(r"^(?:ls\s+(?:[^\n]*\s)?-[a-zA-Z]*R[a-zA-Z]*\b|tree(?:\s|$))", seg):
         if not re.search(r"(?:^|\s)-L\s+[1-4]\b", seg):
-            return (
+            return _msg(
+                "[context-mode throttle] Unbounded directory tree (`tree` / `ls -R`). "
+                "Add `-L 3` / `| head -n 60` (Windows `| Select-Object -First 60`) or filter via `ctx_execute`.",
                 "[context-mode 輸出截流] 偵測到無上限目錄樹（`tree` / `ls -R`）。"
-                "請加 `-L 3` / `| head -n 60`，或改用 `ctx_execute` 過濾。"
+                "請加 `-L 3` / `| head -n 60`（Windows 可用 `| Select-Object -First 60`），或改用 `ctx_execute` 過濾。",
             )
 
     # 7. Unpiped cat / PowerShell Get-Content / gc / type >32KB (honoring -TotalCount/-Head/-First/-Tail/-Last)
@@ -320,17 +372,22 @@ def _check_single_segment(seg: str, effective_cwd: str | None) -> str | None:
             file_args.append(tok)
         for farg in file_args:
             p = _resolve_path(farg, effective_cwd)
-            if p and p.is_file():
-                try:
-                    sz = p.stat().st_size
-                except OSError:
+            if not p:
+                continue
+            try:
+                if not p.is_file():
                     continue
-                if sz > CAT_MAX_BYTES:
-                    kb = sz / 1024
-                    return (
-                        f"[context-mode 輸出截流] 讀取目標檔 `{p.name}` 達 {kb:.1f} KB（>32 KB），"
-                        "請改用 `ctx_index(path=...)` + `ctx_search`、`ctx_execute(file=...)` 或 `head`/`tail`/`-TotalCount` 分段讀取。"
-                    )
+                sz = p.stat().st_size
+            except OSError:
+                continue
+            if sz > CAT_MAX_BYTES:
+                kb = sz / 1024
+                return _msg(
+                    f"[context-mode throttle] Target file `{p.name}` is {kb:.1f} KB (>32 KB). "
+                    "Use `ctx_index(path=...)` + `ctx_search`, `ctx_execute(file=...)`, or `head`/`tail`/`-TotalCount` to read a bounded slice.",
+                    f"[context-mode 輸出截流] 讀取目標檔 `{p.name}` 達 {kb:.1f} KB（>32 KB），"
+                    "請改用 `ctx_index(path=...)` + `ctx_search`、`ctx_execute(file=...)` 或 `head`/`tail`/`-TotalCount` 分段讀取。",
+                )
 
     return None
 
@@ -359,7 +416,12 @@ def _try_safe_overwrite(seg: str) -> str | None:
             return f"{m_dlog.group('prefix')} --tail 100{rest}"
 
     m_tree = re.match(r"^(?P<prefix>tree\b)(?P<rest>.*)$", seg)
-    if m_tree and not re.search(r"(?:^|\s)-L\b", seg):
+    if (
+        m_tree
+        and os.name != "nt"
+        and not re.search(r"(?:^|\s)/[fFaA](?:\s|$)", seg)
+        and not re.search(r"(?:^|\s)-L\b", seg)
+    ):
         return f"{m_tree.group('prefix')} -L 3{m_tree.group('rest')}"
 
     return None
@@ -386,7 +448,7 @@ def check_run_command(cmd: str, cwd: str | None) -> tuple[str | None, str | None
                     target = _resolve_path(cd_parts[0], effective_cwd)
                     if target and target.is_dir():
                         effective_cwd = str(target)
-            except ValueError:
+            except (ValueError, OSError):
                 pass
             continue
         reason = _check_single_segment(seg, effective_cwd)
@@ -422,32 +484,43 @@ def check_read_file(args: dict[str, Any], cwd: str | None) -> str | None:
     if not isinstance(raw_path, str) or not raw_path.strip():
         return None
     p = _resolve_path(raw_path.strip(), cwd)
-    if not p or not p.is_file():
-        return None
-    if p.suffix.lower() in MEDIA_AND_WINDOWED_EXTENSIONS:
+    if not p:
         return None
     try:
+        if not p.is_file():
+            return None
+        if p.suffix.lower() in MEDIA_AND_WINDOWED_EXTENSIONS:
+            return None
         sz = p.stat().st_size
     except OSError:
         return None
     if sz > READ_FILE_MAX_BYTES:
         kb = sz / 1024
-        return (
+        return _msg(
+            f"[context-mode large-file guard] `{p.name}` is {kb:.1f} KB (>64 KB) without a bounded line range (<={MAX_RANGED_LINES} lines). "
+            "Use `ctx_index(path=...)` + `ctx_search`, `ctx_execute(file=...)`, or specify `StartLine`/`EndLine` to avoid flooding L1 context.",
             f"[context-mode 大檔保護] `{p.name}` 達 {kb:.1f} KB（>64 KB）且未指定合理行號範圍（<={MAX_RANGED_LINES} 行）。"
             "請改用 `ctx_index(path=...)` + `ctx_search` 或 `ctx_execute(file=...)` 精準查詢，"
-            "或指定 `StartLine`/`EndLine` 分段讀取，避免一次吞爆 L1 上下文。"
+            "或指定 `StartLine`/`EndLine` 分段讀取，避免一次吞爆 L1 上下文。",
         )
     return None
 
 
+def _safe_is_dir(path_str: str) -> bool:
+    try:
+        return Path(path_str).is_dir()
+    except OSError:
+        return False
+
+
 def _resolve_cwd(payload: dict[str, Any]) -> str | None:
     cwd = payload.get("cwd")
-    if isinstance(cwd, str) and cwd.strip() and Path(cwd).is_dir():
+    if isinstance(cwd, str) and cwd.strip() and _safe_is_dir(cwd):
         return cwd
     ws_paths = payload.get("workspacePaths")
     if isinstance(ws_paths, list):
         for entry in ws_paths:
-            if isinstance(entry, str) and entry.strip() and Path(entry).is_dir():
+            if isinstance(entry, str) and entry.strip() and _safe_is_dir(entry):
                 return entry
     return None
 
@@ -485,12 +558,17 @@ def main() -> int:
     for _stream in (sys.stdin, sys.stdout, sys.stderr):
         if hasattr(_stream, "reconfigure"):
             _stream.reconfigure(encoding="utf-8", errors="replace")
-    if os.environ.get("AGY_CTX_HOOK_DELEGATED") == "1":
+    try:
+        if os.environ.get("AGY_CTX_HOOK_DELEGATED") == "1":
+            emit_allow()
+            return 0
+        result = evaluate_payload(read_stdin_json())
+        sys.stdout.write(json.dumps(result, ensure_ascii=False) + "\n")
+        sys.stdout.flush()
+    except OSError:
         emit_allow()
-        return 0
-    result = evaluate_payload(read_stdin_json())
-    sys.stdout.write(json.dumps(result, ensure_ascii=False) + "\n")
-    sys.stdout.flush()
+    except Exception:
+        emit_allow()
     return 0
 
 

@@ -34,7 +34,7 @@ python3 plugins/skill-guard/scripts/skill_guard.py scan plugins/context-mode/ass
 python3 plugins/skill-guard/scripts/skill_guard.py scan plugins/agy-harness/knowledge
 
 # 5. Package release zips & verify deterministic SHA-256 sums
-python3 scripts/package_release.py --version dev --repo-url https://github.com/OWNER/agy-harness-kit
+python3 scripts/package_release.py --version dev --repo-url https://github.com/trexstudio-bot/agy-harness-kit
 ```
 
 ## Editing Installed Plugins vs. Source Repo

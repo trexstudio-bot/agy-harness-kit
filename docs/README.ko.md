@@ -43,7 +43,7 @@
 | **1. 악성 스킬의 비밀번호 탈취(예: 2026년 12월 LeaderboardCoup / `skills.sh`)** | 설치 **전** 5계층 스캔(Python AST + JS/TS taint, dropper/LOLBin 규칙, MCP SHA-256 고정, fail-closed `--stage`) | **`skill-guard`** *(단독 즉시 시작 가능)* |
 | **2. `.env`, SSH 개인키, API 토큰 유출** | `PreToolUse`에서 위험한 셸, Docker 탈출, 브라우저 자격 증명, `~/.ssh` / `.env` 읽기를 실행 전 `DENY` / `FORCE_ASK` | **`agy-harness`** |
 | **3. 테스트 삭제나 `@ts-ignore`로 가짜 통과 만들기** | `Stop` 게이트가 삭제된 테스트, 신규 `@ts-ignore` / `pytest.mark.skip`, 구문·AST 중복을 탐지하고 `tsc` / `pyright` / `cargo check` / `go vet` 실행 | **`agy-harness`** |
-| **4. 컨텍스트 저하 및 무제한 `git log` / `rg` / >64 KB 덤프** | 단일 프로세스 자동 제한(`git log -n 30 --oneline`) + 환경 변수 정리된 FTS5 MCP 샌드박스(약 94% 절감) + 1M 창 계측(`neon`, `helium`, `carbon`, `hydrogen`) | **`context-mode`** *(`agy-harness`와 단일 프로세스 실행)* |
+| **4. 컨텍스트 저하 및 무제한 `git log` / `rg` / >64 KB 덤프** | 단일 프로세스 자동 제한(`git log -n 30 --oneline`) + 환경 변수 정리된 FTS5 MCP 샌드박스(상위 `mksglu/context-mode` 벤치마크 기준 약 94% 절감) + 1M 창 계측(`neon`, `helium`, `carbon`, `hydrogen`) | **`context-mode`** *(`agy-harness`와 단일 프로세스 실행)* |
 
 ### 이 저장소가 처음이신가요? 10초 만에 시작 경로 고르기
 
@@ -69,7 +69,7 @@
 | **1** | **`SessionStart`**<br><code>session_context.py</code> | 가벼운 L2 상태(`git`, `features.json`, `task_plan.md`, `progress.md`)를 불러오고 worktree별 `base_sha` 고정. 이전 세션 크래시 시 1줄 알림 표시. | `~32ms` |
 | **2** | **`PreInvocation`**<br><code>session_context.py</code> | 턴 중간 도구 호출(`invocationNum > 0`)은 즉시 `{}` 반환. `invocationNum == 0`에서만 실제 토큰 계측(1M 모델 `160K` 경고 / `240K` 임계), `/compact` 시 초기화. | `~26ms` |
 | **3** | **`PreToolUse`**<br><code>pre_tool_guard.py</code><br>(in-process <code>context_mode_hook</code>) | 동시 설치 시 **Python 프로세스 1개**만 실행(중복 훅 자동 비활성화, 단독 설치 호환 유지). Tier-1 `DENY`, Tier-2 `FORCE_ASK`, 비신뢰 저장소 간접 프롬프트 인젝션 탐지 및 출력 제한 적용. | `~39ms` |
-| **4** | **`Tool / MCP Run`**<br><code>launcher.mjs</code> | `*KEY*`, `*SECRET*`, `*TOKEN*`, `AWS_*`, `OCI_*`, `GITHUB_TOKEN`을 제거한 자식 프로세스에서 `context-mode`를 실행하고 대용량 로그를 SQLite FTS5에 인덱싱. | `~94% 절감` |
+| **4** | **`Tool / MCP Run`**<br><code>launcher.mjs</code> | `*KEY*`, `*SECRET*`, `*TOKEN*`, `AWS_*`, `OCI_*`, `GITHUB_TOKEN`을 제거한 자식 프로세스에서 `context-mode`를 실행하고 대용량 로그를 SQLite FTS5에 인덱싱. | `~94% 절감 (상위)` |
 | **5** | **`PostToolUse → Stop`**<br><code>stop_verify.py</code> | 현재 worktree만 dirty로 표시하고 JSON/Python 구문을 즉시 확인. `Stop` 시 AST 중복, 조작 diff(테스트 삭제·`@ts-ignore`·`pytest.mark.skip`), 타입 체크 실행. | `~32ms` |
 
 ---
@@ -163,6 +163,8 @@ $ git diff HEAD -> added `// @ts-ignore`
 ### macOS / Linux
 
 ```bash
+git clone https://github.com/trexstudio-bot/agy-harness-kit.git && cd agy-harness-kit
+
 # skill-guard만 가볍게 시작하기 (외부 스킬 설치 전 검사)
 ./install.sh --plugins skill-guard --lang ko
 
@@ -176,6 +178,9 @@ $ git diff HEAD -> added `// @ts-ignore`
 ### Windows (PowerShell 5.1+ / PowerShell 7+)
 
 ```powershell
+git clone https://github.com/trexstudio-bot/agy-harness-kit.git
+cd agy-harness-kit
+
 powershell -ExecutionPolicy Bypass -File .\install.ps1 -Lang ko
 powershell -ExecutionPolicy Bypass -File .\install.ps1 -Upgrade -Lang ko
 ```
@@ -212,7 +217,7 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall
 | **`workflow-review-fix`** | Skill | **Neon**(심층 감사는 **Carbon**) 블라인드 리뷰 + 병렬 **Helium**/`flash` worktree 수정. |
 | **`workflow-feature-fleet`** | Skill | **Neon 오케스트레이터 + Helium 서브에이전트** 병렬 개발 템플릿. |
 | **`vibe-ship-gate`** / **`l2-dreaming-consolidate`** | Skill | 출시 전 4단계 체크리스트 및 주간 L2 메모리 정리. |
-| **`harness_doctor.py --fix`** | CLI | 9개 항목 점검. `--fix`로 FTS5 인덱스 재구축, `node_modules` 복구, 권한 수정. |
+| **`harness_doctor.py --fix`** | CLI | 9개 항목 점검. `--fix`로 메모리 내 FTS5 인덱스 검증(SQLite 파일 미저장), `node_modules` 복구, 권한 수정. |
 | **`harness_stats.py --days 30`** | CLI | 로컬 전용 통계 요약(`{ts, hook, rule_id, verdict}`만 저장, 경로·코드·비밀 미저장). |
 | **`kb_search.py`** / **`harness_audit.py`** | CLI | SQLite FTS5 고속 검색 및 상시 규칙 부채 점수(`100/100`). |
 
@@ -245,6 +250,8 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall
 python3 ~/.gemini/config/plugins/agy-harness/scripts/harness_doctor.py --workspace .
 python3 ~/.gemini/config/plugins/agy-harness/scripts/harness_stats.py --days 30
 ```
+
+> 소스 테스트, 릴리스 패키징 및 CLI 엄격 검증 명령은 [Verification, Diagnostics & Release Packaging](../README.md#verification-diagnostics--release-packaging)을 참고하세요.
 
 ---
 

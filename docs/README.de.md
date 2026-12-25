@@ -43,7 +43,7 @@ Reine Prompt-Regeln gehen bei langem Kontext oder nicht vertrauenswürdigen Repo
 | **1. Vergiftete Skills stehlen Passwörter (z. B. LeaderboardCoup / `skills.sh`, Dez. 2026)** | 5-Stufen-Scanner **vor** der Installation (Python AST + JS/TS-Taint, Dropper/LOLBin-Regeln, MCP-SHA-256-Pinning, fail-closed `--stage`) | **`skill-guard`** *(eigenständiger Einstieg)* |
 | **2. Stille Leaks von `.env`, SSH-Keys oder API-Tokens** | `PreToolUse` blockiert (`DENY` / `FORCE_ASK`) destruktive Shell-Befehle, Docker-Escapes, Browser-Zugangsdaten und `~/.ssh` / `.env`-Zugriffe | **`agy-harness`** |
 | **3. Agent löscht Tests oder setzt `@ts-ignore` für grüne CI** | `Stop`-Gate erkennt gelöschte Tests, neue `@ts-ignore` / `pytest.mark.skip`, Syntax-/AST-Duplikate und führt `tsc`, `pyright`, `cargo check`, `go vet` aus | **`agy-harness`** |
-| **4. Context-Rot & unbegrenzte `git log` / `rg` / >64-KB-Dumps** | In-Process-Begrenzung (`git log -n 30 --oneline`) + bereinigte FTS5-MCP-Sandbox (~94 % Reduktion) + 1M-Messung (`neon`, `helium`, `carbon`, `hydrogen`) | **`context-mode`** *(in-process mit `agy-harness`)* |
+| **4. Context-Rot & unbegrenzte `git log` / `rg` / >64-KB-Dumps** | In-Process-Begrenzung (`git log -n 30 --oneline`) + bereinigte FTS5-MCP-Sandbox (~94 % Reduktion laut `mksglu/context-mode`-Benchmark) + 1M-Messung (`neon`, `helium`, `carbon`, `hydrogen`) | **`context-mode`** *(in-process mit `agy-harness`)* |
 
 ### Neu in diesem Repo? In 10 Sekunden den richtigen Start wählen
 
@@ -69,7 +69,7 @@ Jeder Turn durchläuft eine **5-stufige deterministische Pipeline**, während Su
 | **1** | **`SessionStart`**<br><code>session_context.py</code> | Lädt schlanken L2-Zustand (`git`, `features.json`, `task_plan.md`, `progress.md`), pinnt `base_sha` pro Worktree und meldet vorherige Hook-Abstürze einzeilig. | `~32ms` |
 | **2** | **`PreInvocation`**<br><code>session_context.py</code> | Bei Werkzeugschleifen (`invocationNum > 0`) sofort `{}`. Nur bei `invocationNum == 0` Token-Messung (`160K` Warnung / `240K` kritisch für 1M-Modelle); Reset nach `/compact`. | `~26ms` |
 | **3** | **`PreToolUse`**<br><code>pre_tool_guard.py</code><br>(in-process <code>context_mode_hook</code>) | Startet **einen Python-Prozess** bei gemeinsamer Installation (Standalone bleibt erhalten). Setzt Tier-1 `DENY`, Tier-2 `FORCE_ASK`, PI-Schutz und Befehlslimits durch. | `~39ms` |
-| **4** | **`Tool / MCP Run`**<br><code>launcher.mjs</code> | Startet `context-mode` ohne `*KEY*`, `*SECRET*`, `*TOKEN*`, `AWS_*`, `OCI_*`, `GITHUB_TOKEN` und indiziert große Ausgaben in SQLite FTS5. | `~94 % weniger` |
+| **4** | **`Tool / MCP Run`**<br><code>launcher.mjs</code> | Startet `context-mode` ohne `*KEY*`, `*SECRET*`, `*TOKEN*`, `AWS_*`, `OCI_*`, `GITHUB_TOKEN` und indiziert große Ausgaben in SQLite FTS5. | `~94 % weniger (Upstream)` |
 | **5** | **`PostToolUse → Stop`**<br><code>stop_verify.py</code> | Markiert nur den aktiven Worktree, prüft JSON/Python sofort und auditiert beim Stop AST, Anti-Cheat-Diff und Typechecker. | `~32ms` |
 
 ---
@@ -163,6 +163,8 @@ $ git diff HEAD -> added `// @ts-ignore`
 ### macOS / Linux
 
 ```bash
+git clone https://github.com/trexstudio-bot/agy-harness-kit.git && cd agy-harness-kit
+
 # Nur skill-guard zum sofortigen Prüfen fremder Skills installieren
 ./install.sh --plugins skill-guard --lang de
 
@@ -176,6 +178,9 @@ $ git diff HEAD -> added `// @ts-ignore`
 ### Windows (PowerShell 5.1+ / PowerShell 7+)
 
 ```powershell
+git clone https://github.com/trexstudio-bot/agy-harness-kit.git
+cd agy-harness-kit
+
 powershell -ExecutionPolicy Bypass -File .\install.ps1 -Lang de
 powershell -ExecutionPolicy Bypass -File .\install.ps1 -Upgrade -Lang de
 ```
@@ -212,7 +217,7 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall
 | **`workflow-review-fix`** | Skill | Blind-Review mit **Neon** (oder **Carbon**) + parallele **Helium**/`flash`-Worktree-Fixes. |
 | **`workflow-feature-fleet`** | Skill | Parallele **Neon-Orchestrator + Helium-Subagent**-Blueprints. |
 | **`vibe-ship-gate`** / **`l2-dreaming-consolidate`** | Skill | 4-Gate-Release-Checkliste &amp; wöchentliche L2-Wissenspflege. |
-| **`harness_doctor.py --fix`** | CLI | 9 Checks; `--fix` erneuert FTS5, `node_modules` und Dateirechte. |
+| **`harness_doctor.py --fix`** | CLI | 9 Checks; `--fix` prüft die In-Memory-FTS5-KB (legt keine persistente SQLite-Datei an), repariert `node_modules` und Dateirechte. |
 | **`harness_stats.py --days 30`** | CLI | Lokale Regelstatistik (nur `{ts, hook, rule_id, verdict}`, ohne Pfade/Code). |
 | **`kb_search.py`** / **`harness_audit.py`** | CLI | SQLite-FTS5-Suche &amp; Prompt-Debt-Bewertung (`100/100`). |
 
@@ -245,6 +250,8 @@ Bearbeite keine Dateien in `~/.gemini/config/plugins/`. Nutze `~/.gemini/config/
 python3 ~/.gemini/config/plugins/agy-harness/scripts/harness_doctor.py --workspace .
 python3 ~/.gemini/config/plugins/agy-harness/scripts/harness_stats.py --days 30
 ```
+
+> Quellcode-Tests, Release-Paketierung und strikte CLI-Validierung siehe [Verification, Diagnostics & Release Packaging](../README.md#verification-diagnostics--release-packaging).
 
 ---
 

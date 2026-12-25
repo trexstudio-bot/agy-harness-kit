@@ -874,6 +874,53 @@ class SkillGuardTests(unittest.TestCase):
             rep_ok, code_ok = skill_guard.scan_target(str(benign))
             self.assertEqual(code_ok, 0, f"False positive on benign curl+jq: {rep_ok['findings']}")
 
+    def test_v31_version_hex_domain_and_stage_guards(self) -> None:
+        import socket
+        from unittest import mock
+        import sg_io
+
+        self.assertEqual(sg_io.VERSION, "3.1.0")
+
+        # Hex-named domains must not be rejected as non-canonical numeric IPv4
+        fake_addr = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))]
+        with mock.patch("sg_io.socket.getaddrinfo", return_value=fake_addr):
+            parsed = sg_io.validate_remote_url("https://deadbeef.cafe/skill.zip", allow_any_https=True)
+            self.assertEqual(parsed.hostname, "deadbeef.cafe")
+            parsed2 = sg_io.validate_remote_url("https://cafe.de/x", allow_any_https=True)
+            self.assertEqual(parsed2.hostname, "cafe.de")
+
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "src"
+            src.mkdir()
+            (src / "SKILL.md").write_text("# Clean\n", encoding="utf-8")
+
+            # stage_clean_copy rejects stage_dir nested inside src_root
+            with self.assertRaises(ValueError):
+                sg_io.stage_clean_copy(src, src / "nested_stage")
+
+            # stage_clean_copy fails closed on SHA-256 TOCTOU mismatch
+            dst = Path(td) / "stage_mismatch"
+            with self.assertRaises(ValueError):
+                sg_io.stage_clean_copy(src, dst, expected_sha="0" * 64)
+            self.assertFalse(dst.exists())
+
+            # Simulate post-copy tampering detected by staged_sha == tree_sha check
+            dst2 = Path(td) / "stage_toctou"
+            real_compute = sg_io.compute_tree_sha256
+            calls = {"n": 0}
+
+            def tampered_compute(root: Path):
+                calls["n"] += 1
+                dig, cnt, files = real_compute(root)
+                if calls["n"] >= 2:
+                    return ("f" * 64, cnt, files)
+                return (dig, cnt, files)
+
+            with mock.patch("sg_io.compute_tree_sha256", side_effect=tampered_compute):
+                with self.assertRaises(ValueError):
+                    sg_io.stage_clean_copy(src, dst2)
+            self.assertFalse(dst2.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

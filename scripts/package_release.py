@@ -58,7 +58,7 @@ def main() -> int:
     parser.add_argument("--version", default="3.8.0", help="Release version tag without leading 'v' (e.g. 3.8.0).")
     parser.add_argument(
         "--repo-url",
-        default="https://github.com/OWNER/agy-harness-kit",
+        default="https://github.com/trexstudio-bot/agy-harness-kit",
         help="GitHub repository HTTPS URL used to build release download URLs in marketplace.json.",
     )
     parser.add_argument("--out-dir", default=str(REPO_ROOT / "dist"), help="Output directory for zip archives and manifests.")

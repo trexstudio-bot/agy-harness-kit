@@ -3,7 +3,7 @@ trigger: model_decision
 description: Load when running commands or tests that produce large output, analyzing large logs/data files, fetching and querying long technical docs, or conserving L1 context tokens using context-mode MCP tools alongside agy-harness security boundaries.
 ---
 
-# Context Mode Routing & Security Boundary Rules (v2.4)
+# Context Mode Routing & Security Boundary Rules (v2.5)
 
 ## 1. Memory Layering (L1.5 vs. L2)
 - **`context-mode` (L1.5 Ephemeral Buffer)**: Local MCP sandbox + SQLite FTS5 indexing + Antigravity-native `PreToolUse` output throttling (intercepts unbounded `git log` / `git diff` / `docker logs` / `find` / `grep -r` / `rg` / `cat >32KB` and un-ranged `read_file >64KB` while allowing bounded queries cleanly).

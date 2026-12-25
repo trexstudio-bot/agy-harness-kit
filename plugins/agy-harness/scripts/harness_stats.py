@@ -54,6 +54,7 @@ KNOWN_RULE_IDS: tuple[str, ...] = (
     "anti_tamper_shell",
     "anti_tamper_mcp",
     "anti_tamper_file",
+    "mcp_malformed_args",
     "mcp_ctx_upgrade",
     "code_safety_compose",
     "code_safety_gha",

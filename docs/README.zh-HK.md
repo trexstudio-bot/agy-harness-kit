@@ -43,7 +43,7 @@
 | **1. 毒 Skill 偷密碼（例如 2026 年 12 月 LeaderboardCoup / `skills.sh`）** | 安裝**前**跑 5 層掃描（Python AST + JS/TS taint、dropper/LOLBin 規則、MCP SHA-256 釘選、fail-closed `--stage`） | **`skill-guard`** *（零門檻獨立入口）* |
 | **2. `.env`、SSH 私鑰或 API Token 悄悄外洩** | `PreToolUse` 硬性 `DENY` / `FORCE_ASK`，執行前擋住高危 shell、Docker 逃逸、瀏覽器密碼庫及 `~/.ssh` / `.env` 讀取 | **`agy-harness`** |
 | **3. Agent 刪測試或加 `@ts-ignore` 扮全綠** | `Stop` 閘門偵測被刪測試檔、新增 `@ts-ignore` / `pytest.mark.skip`、語法與 AST 重複，並執行 `tsc` / `pyright` / `cargo check` / `go vet` | **`agy-harness`** |
-| **4. Context 爆窗同無上限 `git log` / `rg` / >64 KB 輸出** | 單進程自動收窄指令（`git log -n 30 --oneline`）+ 脫敏 FTS5 MCP 沙盒（減約 94%）+ 1M 模型 token 計量（`neon`、`helium`、`carbon`、`hydrogen`） | **`context-mode`** *（與 `agy-harness` 同進程執行）* |
+| **4. Context 爆窗同無上限 `git log` / `rg` / >64 KB 輸出** | 單進程自動收窄指令（`git log -n 30 --oneline`）+ 脫敏 FTS5 MCP 沙盒（上游 `mksglu/context-mode` 基準測試報告減約 94%）+ 1M 模型 token 計量（`neon`、`helium`、`carbon`、`hydrogen`） | **`context-mode`** *（與 `agy-harness` 同進程執行）* |
 
 ### 第一次嚟呢個 Repo？10 秒揀啱你嘅起步路線
 
@@ -69,7 +69,7 @@
 | **1** | **`SessionStart`**<br><code>session_context.py</code> | 輕量載入 L2 狀態（`git`、`features.json`、`task_plan.md`、`progress.md`），釘選 worktree 專屬 `base_sha`；如上一輪有 hook 當機，只提示一行警報。 | `~32ms` |
 | **2** | **`PreInvocation`**<br><code>session_context.py</code> | 中途工具循環（`invocationNum > 0`）直接回 `{}`；只有 `invocationNum == 0` 計算真實 transcript token（1M 視窗模型 `neon`/`helium`/`carbon`/`hydrogen` 為 `160K` 警示 / `240K` 臨界），`/compact` 後自動重置。 | `~26ms` |
 | **3** | **`PreToolUse`**<br><code>pre_tool_guard.py</code><br>（in-process <code>context_mode_hook</code>） | 同時裝齊三個外掛時只啟動**一個 Python 進程**（安裝腳本會自動停用重複嘅 `context-mode` hook，獨立安裝時照舊運作）。執行 Tier-1 `DENY`、Tier-2 `FORCE_ASK`、不可信 repo 間接提示詞注入防護，並自動截斷嘈雜指令。 | `~39ms` |
-| **4** | **`Tool / MCP Run`**<br><code>launcher.mjs</code> | 喺脫敏子進程內跑 `context-mode`（自動移除 `*KEY*`、`*SECRET*`、`*TOKEN*`、`AWS_*`、`OCI_*`、`GITHUB_TOKEN`），將大份 log/文件索引落 SQLite FTS5。 | `省 ~94%` |
+| **4** | **`Tool / MCP Run`**<br><code>launcher.mjs</code> | 喺脫敏子進程內跑 `context-mode`（自動移除 `*KEY*`、`*SECRET*`、`*TOKEN*`、`AWS_*`、`OCI_*`、`GITHUB_TOKEN`），將大份 log/文件索引落 SQLite FTS5。 | `省 ~94%（上游）` |
 | **5** | **`PostToolUse → Stop`**<br><code>stop_verify.py</code> | 只標記當前 worktree 為 dirty，即時檢查 JSON/Python 語法；`Stop` 時核對 AST 重複、反偷雞 diff（刪測試／新增 `@ts-ignore` 或 `pytest.mark.skip`）及型別檢查（`tsc`、`pyright`、`cargo check`、`go vet`）。 | `~32ms` |
 
 ---
@@ -163,6 +163,8 @@ $ git diff HEAD -> added `// @ts-ignore`
 ### macOS / Linux
 
 ```bash
+git clone https://github.com/trexstudio-bot/agy-harness-kit.git && cd agy-harness-kit
+
 # 最快試用：先單裝 skill-guard（安裝第三方 skill 前掃毒）
 ./install.sh --plugins skill-guard --lang zh-HK
 
@@ -176,6 +178,9 @@ $ git diff HEAD -> added `// @ts-ignore`
 ### Windows（PowerShell 5.1+ / PowerShell 7+）
 
 ```powershell
+git clone https://github.com/trexstudio-bot/agy-harness-kit.git
+cd agy-harness-kit
+
 # 安裝全部 3 個外掛並套用廣東話（自動偵測真正 Python 3，避開 Store stub）
 powershell -ExecutionPolicy Bypass -File .\install.ps1 -Lang zh-HK
 
@@ -220,7 +225,7 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall
 | **`workflow-review-fix`** | Skill | **Neon**（深審可用 **Carbon**）盲審 + 平行 **Helium**/`flash` 隔離 worktree 修復藍圖。 |
 | **`workflow-feature-fleet`** | Skill | **Neon 總指揮 + Helium 子代理** 平行多模組開發藍圖（`feature-fleet`、`multi-angle-audit`、`spec-tournament`）。 |
 | **`vibe-ship-gate`** / **`l2-dreaming-consolidate`** | Skill | 上線前 4 閘門清單與每週 L2 記憶整理（`docs/PROJECT_WIKI.md`）。 |
-| **`harness_doctor.py --fix`** | CLI | 9 項健康檢查；加 `--fix` 自動重建 FTS5 KB、補裝 `context-mode` `node_modules` 及修復腳本執行權限。 |
+| **`harness_doctor.py --fix`** | CLI | 9 項健康檢查；加 `--fix` 驗證記憶體內 FTS5 KB（唔會留低 SQLite 檔案）、補裝 `context-mode` `node_modules` 及修復腳本執行權限。 |
 | **`harness_stats.py --days 30`** | CLI | 本機離線規則命中統計（只記錄 `{ts, hook, rule_id, verdict}`，絕唔記路徑、指令、程式碼或機密）。 |
 | **`kb_search.py`** / **`harness_audit.py`** | CLI | 毫秒級 SQLite FTS5 知識庫搜尋及常駐規則瘦身評分（`100/100`）。 |
 
@@ -250,12 +255,14 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall
 - **獨立安裝 `context-mode` 提醒**：唔裝 `agy-harness` 而單裝 `context-mode` 時，`launcher.mjs` 喺未設定 `CTX_ROOT_DIR` 下會回退至 `os.homedir()`，而且冇 `agy-harness` 嘅 `PreToolUse` 機密攔截。建議兩個外掛一齊裝，或者固定設定 `CTX_ROOT_DIR`。
 
 ```bash
-# 健康體檢（加 --fix 自動修復）
+# 健康體檢（加 --fix 驗證記憶體內 FTS5 KB、補裝 node_modules 及修復權限）
 python3 ~/.gemini/config/plugins/agy-harness/scripts/harness_doctor.py --workspace .
 
 # 查看近 30 日規則攔截統計
 python3 ~/.gemini/config/plugins/agy-harness/scripts/harness_stats.py --days 30
 ```
+
+> 完整原始碼測試、打包發佈及 CLI 嚴格驗證指令請參閱：[Verification, Diagnostics & Release Packaging](../README.md#verification-diagnostics--release-packaging)。
 
 ---
 

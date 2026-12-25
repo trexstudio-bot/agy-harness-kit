@@ -28,6 +28,18 @@ jobs:
         with:
           python-version: "3.11"
 
+      - name: Verify release tag matches agy-harness plugin.json version
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          TAG="${INPUT_TAG:-$REF_NAME}"
+          EXPECTED="v$(python3 -c 'import json; print(json.load(open("plugins/agy-harness/plugin.json", encoding="utf-8"))["version"])')"
+          if [ "$TAG" != "$EXPECTED" ]; then
+            echo "Release tag '$TAG' does not match plugin.json version '$EXPECTED'" >&2
+            exit 1
+          fi
+
       - name: Run full verification gates before packaging
         run: |
           python plugins/agy-harness/tests/test_harness.py
@@ -35,6 +47,27 @@ jobs:
           python plugins/context-mode/tests/test_context_mode_hook.py
           python plugins/skill-guard/tests/test_skill_guard.py
           python plugins/agy-harness/scripts/harness_audit.py --workspace .
+
+      - name: Dogfood security scan with skill-guard on SVG assets & knowledge docs
+        shell: python
+        run: |
+          import subprocess, sys
+          if hasattr(sys.stdout, "reconfigure"):
+              sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+          for target in (
+              "plugins/agy-harness/assets",
+              "plugins/skill-guard/assets",
+              "plugins/context-mode/assets",
+              "plugins/agy-harness/knowledge",
+          ):
+              proc = subprocess.run(
+                  [sys.executable, "plugins/skill-guard/scripts/skill_guard.py", "scan", target],
+                  capture_output=True, text=True, encoding="utf-8", errors="replace",
+              )
+              print(f"=== skill-guard scan {target} (exit={proc.returncode}) ===")
+              print(proc.stdout[-600:])
+              if proc.returncode != 0:
+                  raise SystemExit(f"Unexpected non-SAFE verdict in {target} (exit={proc.returncode})")
 
       - name: Package deterministic release zips, SHA256SUMS, and marketplace.json
         env:

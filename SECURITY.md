@@ -4,11 +4,12 @@
 
 AGY Harness Kit is designed as a **deterministic defense-in-depth layer** for Antigravity coding agents:
 
-- **Tier 1 (`deny` — hard block, never configurable off)**:
+- **Tier 1 (`deny` — hard block, never configurable off via JSON config)**:
   - Destructive host operations (`rm -rf /`, `rm -rf ~`, Windows `Remove-Item -Recurse C:\`, `curl | bash`, `irm | iex`, `base64 -d | sh`, `chmod -R /`, polyglot Python/Node `rmtree`/`rmSync`).
   - Docker container escapes (`--privileged`, `docker.sock` / Windows `//./pipe/docker_engine`, host root/home/credential mounts, `--network=host`, `--cap-add=SYS_ADMIN`, `seccomp=unconfined`).
   - Private keys & global credential files (`~/.ssh/id_*`, `*.pem`/`*.key`, `~/.aws/credentials`, `~/.oci/config`, `~/.gemini/config/config.json`, `~/.gemini/config/mcp_config.json`, WireGuard configs).
   - Hardcoded live API keys/tokens written via `write_file`/`edit_file` and hidden Unicode BiDi / Tag smuggling.
+  - **Break-glass env var (`AGY_ALLOW_SECRET_READ=1`)**: Only secret-read / env-dump blocks can be intentionally overridden for a single command via the `AGY_ALLOW_SECRET_READ=1` environment variable (never configurable through `agy-harness.json` or `.agy-harness.json`); destructive host ops, Docker escapes, hardcoded key writes, and BiDi/Tag smuggling remain hard-denied.
 - **Tier 2 (`force_ask`, auto fail-closed `deny` when `AGY_UNATTENDED=1`)**:
   - Destructive Git ops, project `.env` reads, env dumps, unsafe code-safety anti-patterns, `git push` pre-flight secret/test-deletion scans, and anti-tamper protection on installed plugins and `~/.gemini/config/agy-harness.json`.
 - **Untrusted Repository Trust Gate**:

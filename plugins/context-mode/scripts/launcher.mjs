@@ -24,26 +24,46 @@ const __dirname = path.dirname(__filename);
 const pluginRoot = path.resolve(__dirname, '..');
 const serverPath = path.join(pluginRoot, 'node_modules', 'context-mode', 'server.mjs');
 
+function samePath(a, b) {
+  const ra = path.resolve(a);
+  const rb = path.resolve(b);
+  return process.platform === 'win32' ? ra.toLowerCase() === rb.toLowerCase() : ra === rb;
+}
+
+function isDirectory(p) {
+  try {
+    return fs.statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 function pickRootDir() {
-  const explicit = process.env.CTX_ROOT_DIR;
-  if (explicit && fs.existsSync(explicit)) {
+  const explicit = process.env.CTX_ROOT_DIR?.trim();
+  if (explicit) {
+    if (!isDirectory(explicit)) {
+      console.error(`[context-mode launcher] CTX_ROOT_DIR is not an existing directory: ${explicit}`);
+      process.exit(1);
+    }
     return path.resolve(explicit);
   }
   const cwd = process.cwd();
-  const normalizedCwd = cwd.replace(/\\/g, '/');
+  const normalizedCwd = cwd.replace(/\\/g, '/').toLowerCase();
   const isInsidePluginDir =
     normalizedCwd.includes('/.gemini/config/plugins/') ||
-    path.resolve(cwd) === pluginRoot;
+    samePath(cwd, pluginRoot);
   if (!isInsidePluginDir) {
     return cwd;
   }
   return os.homedir();
 }
 
-const SENSITIVE_ENV_RE = /(?:KEY|SECRET|TOKEN)|^(?:AWS_|OCI_|GITHUB_TOKEN$)/i;
+const SENSITIVE_ENV_RE =
+  /(?:KEY|SECRET|TOKEN|PASSWORD|PASSWD|PWD$|CREDENTIAL|AUTH|DATABASE_URL|REDIS_URL)|^(?:AWS_|OCI_|GITHUB_TOKEN$)/i;
 
 /**
- * Strip sensitive host credentials (*KEY*, *SECRET*, *TOKEN*, AWS_*, OCI_*, GITHUB_TOKEN)
+ * Strip sensitive host credentials (*KEY*, *SECRET*, *TOKEN*, *PASSWORD*, *PASSWD*, *PWD,
+ * *CREDENTIAL*, *AUTH*, *DATABASE_URL*, *REDIS_URL*, AWS_*, OCI_*, GITHUB_TOKEN)
  * before spawning context-mode / sandboxed child processes.
  */
 export function scrubEnv(rawEnv = process.env) {
@@ -59,13 +79,24 @@ export function scrubEnv(rawEnv = process.env) {
 function isMainModule() {
   if (!process.argv[1]) return false;
   try {
-    return fs.realpathSync(process.argv[1]) === fs.realpathSync(__filename);
+    return samePath(fs.realpathSync(process.argv[1]), fs.realpathSync(__filename));
   } catch {
-    return path.resolve(process.argv[1]) === __filename;
+    return samePath(process.argv[1], __filename);
   }
 }
 
 if (isMainModule()) {
+  let hasServer = false;
+  try {
+    hasServer = fs.statSync(serverPath).isFile();
+  } catch {
+    hasServer = false;
+  }
+  if (!hasServer) {
+    console.error(`[context-mode launcher] missing server entrypoint: ${serverPath}`);
+    process.exit(1);
+  }
+
   const targetRoot = pickRootDir();
   const passArgs = process.argv.slice(2);
   const finalArgs = passArgs.length > 0 ? passArgs : ['--agent', 'gemini'];
@@ -76,14 +107,20 @@ if (isMainModule()) {
     env: scrubEnv(process.env),
   });
 
-  for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+  child.on('error', (err) => {
+    console.error(`[context-mode launcher] failed to spawn server: ${err.message}`);
+    process.exit(1);
+  });
+
+  const signals = process.platform === 'win32' ? ['SIGINT', 'SIGTERM'] : ['SIGINT', 'SIGTERM', 'SIGHUP'];
+  for (const sig of signals) {
     process.on(sig, () => {
       if (!child.killed) child.kill(sig);
     });
   }
 
   child.on('exit', (code, signal) => {
-    if (signal) process.kill(process.pid, signal);
+    if (signal && process.platform !== 'win32') process.kill(process.pid, signal);
     process.exit(code ?? 0);
   });
 }

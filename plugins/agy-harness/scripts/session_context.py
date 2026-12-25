@@ -52,6 +52,11 @@ DEFAULT_WARN_LINES = 300
 DEFAULT_CRIT_LINES = 550
 
 PLUGINS_DIR = (Path.home() / ".gemini" / "config" / "plugins").resolve()
+
+
+def _plugins_dir() -> Path:
+    override = os.environ.get("AGY_PLUGINS_DIR", "").strip()
+    return (Path(override).expanduser() if override else PLUGINS_DIR).resolve()
 PROJECT_MARKERS = (
     ".git",
     "AGENTS.md",
@@ -91,7 +96,7 @@ def emit(obj: dict[str, Any]) -> None:
 
 def _is_inside_plugins_dir(path: Path) -> bool:
     try:
-        path.resolve().relative_to(PLUGINS_DIR)
+        path.resolve().relative_to(_plugins_dir())
         return True
     except Exception:
         return False
@@ -473,32 +478,41 @@ def _save_state(path: Path | None, state: dict[str, Any]) -> None:
         pass
 
 
-def _inspect_transcript(transcript: Path) -> tuple[int, int, int | None, int | None, int, str | None]:
-    """Return (size_bytes, line_count, latest_live_tokens, latest_cache_pct, compact_count, latest_model)."""
-    raw = transcript.read_bytes()
-    size_bytes = len(raw)
+_TX_TAIL_FALLBACK_BYTES = 1_048_576
+
+
+def _scan_transcript_chunk(
+    raw: bytes,
+    init_compact: int = 0,
+    init_tokens: int | None = None,
+    init_cache_pct: int | None = None,
+    init_model: str | None = None,
+    prev_was_manual_compact: bool = False,
+) -> tuple[int, int | None, int | None, int, str | None, bool]:
     lines = raw.splitlines()
     line_count = len(lines)
 
-    compact_count = 0
-    last_compact_idx = -1
+    compact_count = init_compact
+    last_compact_idx = -1 if prev_was_manual_compact else -2
+    last_compact_was_manual = prev_was_manual_compact
     has_compact_hint = b"/compact" in raw or b"CHECKPOINT" in raw
     if has_compact_hint:
         for idx, bline in enumerate(lines):
             if b"CHECKPOINT" in bline:
                 try:
-                    obj = json.loads(bline.decode("utf-8", errors="ignore"))
+                    obj = json.loads(bline.decode("utf-8", errors="replace"))
                     if obj.get("type") == "CHECKPOINT":
                         # Don't double-count if immediately preceded by a manual /compact USER_INPUT
-                        if idx != last_compact_idx + 1:
+                        if not (last_compact_was_manual and idx == last_compact_idx + 1):
                             compact_count += 1
                         last_compact_idx = idx
+                        last_compact_was_manual = False
                         continue
                 except Exception:
                     pass
             if b"/compact" in bline and b"USER_INPUT" in bline:
                 try:
-                    obj = json.loads(bline.decode("utf-8", errors="ignore"))
+                    obj = json.loads(bline.decode("utf-8", errors="replace"))
                     if obj.get("type") == "USER_INPUT":
                         raw_content = str(obj.get("content") or "")
                         m_req = USER_REQ_INNER_RE.search(raw_content)
@@ -506,18 +520,21 @@ def _inspect_transcript(transcript: Path) -> tuple[int, int, int | None, int | N
                         if COMPACT_CMD_RE.match(req_text):
                             compact_count += 1
                             last_compact_idx = idx
+                            last_compact_was_manual = True
                 except Exception:
                     pass
 
-    latest_tokens: int | None = None
-    latest_cache_pct: int | None = None
-    latest_model: str | None = None
-    for idx in range(len(lines) - 1, -1, -1):
+    end_was_manual_compact = bool(line_count > 0 and last_compact_was_manual and last_compact_idx == line_count - 1)
+    latest_tokens: int | None = init_tokens
+    latest_cache_pct: int | None = init_cache_pct
+    latest_model: str | None = init_model
+    found_planner = False
+    for idx in range(line_count - 1, -1, -1):
         bline = lines[idx]
         if b"PLANNER_RESPONSE" not in bline or (b"input_tokens" not in bline and b"cache_read_tokens" not in bline):
             continue
         try:
-            obj = json.loads(bline.decode("utf-8", errors="ignore"))
+            obj = json.loads(bline.decode("utf-8", errors="replace"))
         except Exception:
             continue
         if obj.get("type") != "PLANNER_RESPONSE":
@@ -527,6 +544,7 @@ def _inspect_transcript(transcript: Path) -> tuple[int, int, int | None, int | N
         if idx < last_compact_idx:
             latest_tokens = 0
             latest_cache_pct = None
+            found_planner = True
             break
         in_tok = obj.get("input_tokens")
         cache_tok = obj.get("cache_read_tokens")
@@ -534,10 +552,102 @@ def _inspect_transcript(transcript: Path) -> tuple[int, int, int | None, int | N
             in_val = int(in_tok or 0)
             cache_val = int(cache_tok or 0)
             latest_tokens = in_val + cache_val
-            if latest_tokens > 0:
-                latest_cache_pct = round(cache_val * 100 / latest_tokens)
+            latest_cache_pct = round(cache_val * 100 / latest_tokens) if latest_tokens > 0 else None
+            found_planner = True
             break
 
+    if not found_planner and last_compact_idx >= 0:
+        latest_tokens = 0
+        latest_cache_pct = None
+
+    return line_count, latest_tokens, latest_cache_pct, compact_count, latest_model, end_was_manual_compact
+
+
+def _inspect_transcript(
+    transcript: Path,
+    tx_cache: dict[str, Any] | None = None,
+) -> tuple[int, int, int | None, int | None, int, str | None]:
+    """Return (size_bytes, line_count, latest_live_tokens, latest_cache_pct, compact_count, latest_model)."""
+    st = transcript.stat()
+    size_bytes = st.st_size
+    mtime_ns = st.st_mtime_ns
+
+    if (
+        isinstance(tx_cache, dict)
+        and tx_cache.get("size") == size_bytes
+        and tx_cache.get("mtime_ns") == mtime_ns
+        and isinstance(tx_cache.get("line_count"), int)
+    ):
+        return (
+            size_bytes,
+            int(tx_cache["line_count"]),
+            tx_cache.get("latest_tokens"),
+            tx_cache.get("latest_cache_pct"),
+            int(tx_cache.get("compact_count") or 0),
+            tx_cache.get("latest_model"),
+        )
+
+    prev_size = int(tx_cache.get("size") or -1) if isinstance(tx_cache, dict) else -1
+    prev_sig = tx_cache.get("tail_sig") if isinstance(tx_cache, dict) else None
+    if 0 < prev_size < size_bytes and isinstance(prev_sig, str):
+        try:
+            with transcript.open("rb") as fh:
+                sig_start = max(0, prev_size - 64)
+                fh.seek(sig_start)
+                sig_bytes = fh.read(prev_size - sig_start)
+                if sig_bytes.hex() == prev_sig and sig_bytes.endswith(b"\n"):
+                    delta = fh.read()
+                    d_lines, latest_tokens, latest_cache_pct, compact_count, latest_model, end_manual = _scan_transcript_chunk(
+                        delta,
+                        init_compact=int(tx_cache.get("compact_count") or 0),
+                        init_tokens=tx_cache.get("latest_tokens"),
+                        init_cache_pct=tx_cache.get("latest_cache_pct"),
+                        init_model=tx_cache.get("latest_model"),
+                        prev_was_manual_compact=bool(tx_cache.get("end_manual_compact")),
+                    )
+                    line_count = int(tx_cache.get("line_count") or 0) + d_lines
+                    tail_sig = (sig_bytes + delta)[-64:].hex()
+                    tx_cache.update({
+                        "size": size_bytes,
+                        "mtime_ns": mtime_ns,
+                        "line_count": line_count,
+                        "latest_tokens": latest_tokens,
+                        "latest_cache_pct": latest_cache_pct,
+                        "compact_count": compact_count,
+                        "latest_model": latest_model,
+                        "end_manual_compact": end_manual,
+                        "tail_sig": tail_sig,
+                    })
+                    return size_bytes, line_count, latest_tokens, latest_cache_pct, compact_count, latest_model
+        except OSError:
+            pass
+
+    if size_bytes <= _TX_TAIL_FALLBACK_BYTES:
+        raw = transcript.read_bytes()
+        line_count, latest_tokens, latest_cache_pct, compact_count, latest_model, end_manual = _scan_transcript_chunk(raw)
+        tail_sig = raw[-64:].hex()
+    else:
+        with transcript.open("rb") as fh:
+            fh.seek(size_bytes - _TX_TAIL_FALLBACK_BYTES)
+            raw_tail = fh.read()
+        nl = raw_tail.find(b"\n")
+        if nl != -1:
+            raw_tail = raw_tail[nl + 1 :]
+        line_count, latest_tokens, latest_cache_pct, compact_count, latest_model, end_manual = _scan_transcript_chunk(raw_tail)
+        tail_sig = raw_tail[-64:].hex()
+
+    if isinstance(tx_cache, dict):
+        tx_cache.update({
+            "size": size_bytes,
+            "mtime_ns": mtime_ns,
+            "line_count": line_count,
+            "latest_tokens": latest_tokens,
+            "latest_cache_pct": latest_cache_pct,
+            "compact_count": compact_count,
+            "latest_model": latest_model,
+            "end_manual_compact": end_manual,
+            "tail_sig": tail_sig,
+        })
     return size_bytes, line_count, latest_tokens, latest_cache_pct, compact_count, latest_model
 
 
@@ -577,14 +687,6 @@ def run_pre_invocation(payload: dict[str, Any]) -> int:
         emit({})
         return 0
 
-    try:
-        size_bytes, line_count, latest_tokens, latest_cache_pct, compact_count, latest_model = _inspect_transcript(transcript)
-    except OSError:
-        if dirty_state:
-            _save_state(spath, state)
-        emit({})
-        return 0
-
     cfg = load_config(resolve_target_root(payload))
     if cfg.is_disabled("context_guard"):
         if dirty_state:
@@ -592,31 +694,56 @@ def run_pre_invocation(payload: dict[str, Any]) -> int:
         emit({})
         return 0
 
+    tx_caches = state.get("_tx_cache")
+    if not isinstance(tx_caches, dict):
+        tx_caches = {}
+        state["_tx_cache"] = tx_caches
+    conv_tx = tx_caches.get(conv_id)
+    if not isinstance(conv_tx, dict):
+        conv_tx = {}
+    before_sig = (conv_tx.get("size"), conv_tx.get("mtime_ns"))
+
+    try:
+        size_bytes, line_count, latest_tokens, latest_cache_pct, compact_count, latest_model = _inspect_transcript(transcript, conv_tx)
+    except OSError:
+        if dirty_state:
+            _save_state(spath, state)
+        emit({})
+        return 0
+
+    if (conv_tx.get("size"), conv_tx.get("mtime_ns")) != before_sig:
+        tx_caches[conv_id] = conv_tx
+        dirty_state = True
+
     # Model-aware context window: auto-detect 1M for Neon / Helium / Carbon / Hydrogen / Gemini-4 / Opus-5.6 while guarding coding Context Rot
     explicit_win = os.environ.get("AGY_CONTEXT_WINDOW_TOKENS", "").strip()
     if explicit_win.isdigit():
         window_tokens = max(1, int(explicit_win))
-        scaled_warn = round(window_tokens * 0.50)
-        scaled_crit = round(window_tokens * 0.78)
     elif cfg.context_window_tokens is not None:
         window_tokens = cfg.context_window_tokens
-        scaled_warn = round(window_tokens * 0.50)
-        scaled_crit = round(window_tokens * 0.78)
     elif latest_model and ONE_MILLION_MODEL_RE.search(latest_model):
         window_tokens = ONE_M_WINDOW_TOKENS
-        scaled_warn = ONE_M_WARN_TOKENS
-        scaled_crit = ONE_M_CRIT_TOKENS
     else:
         window_tokens = DEFAULT_WINDOW_TOKENS
+
+    if window_tokens == ONE_M_WINDOW_TOKENS:
+        scaled_warn = ONE_M_WARN_TOKENS
+        scaled_crit = ONE_M_CRIT_TOKENS
+    elif window_tokens == DEFAULT_WINDOW_TOKENS:
         scaled_warn = DEFAULT_WARN_TOKENS
         scaled_crit = DEFAULT_CRIT_TOKENS
+    else:
+        scaled_warn = round(window_tokens * 0.50)
+        scaled_crit = round(window_tokens * 0.78)
 
     warn_tokens = _env_int("AGY_CONTEXT_WARN_TOKENS", cfg.context_warn_tokens if cfg.context_warn_tokens is not None else scaled_warn)
     crit_tokens = _env_int("AGY_CONTEXT_CRIT_TOKENS", cfg.context_crit_tokens if cfg.context_crit_tokens is not None else scaled_crit)
+    if crit_tokens < warn_tokens:
+        crit_tokens = warn_tokens
     warn_bytes = _env_int("AGY_CONTEXT_WARN_KB", DEFAULT_WARN_KB) * 1024
-    crit_bytes = _env_int("AGY_CONTEXT_CRIT_KB", DEFAULT_CRIT_KB) * 1024
+    crit_bytes = max(warn_bytes, _env_int("AGY_CONTEXT_CRIT_KB", DEFAULT_CRIT_KB) * 1024)
     warn_lines = _env_int("AGY_CONTEXT_WARN_LINES", DEFAULT_WARN_LINES)
-    crit_lines = _env_int("AGY_CONTEXT_CRIT_LINES", DEFAULT_CRIT_LINES)
+    crit_lines = max(warn_lines, _env_int("AGY_CONTEXT_CRIT_LINES", DEFAULT_CRIT_LINES))
 
     bucket: str | None = None
     using_real_tokens = latest_tokens is not None

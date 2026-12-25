@@ -27,10 +27,13 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Setup Node.js 20
+      - name: Setup Node.js 24
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "24"
+
+      - name: Check context-mode launcher syntax
+        run: node --check plugins/context-mode/scripts/launcher.mjs
 
       - name: Validate plugin manifests & JSON syntax
         shell: python
@@ -89,7 +92,15 @@ jobs:
                   raise SystemExit(f"Unexpected non-SAFE verdict in {target} (exit={proc.returncode})")
 
       - name: Test deterministic release packager
-        run: python scripts/package_release.py --version 3.8.0 --repo-url https://github.com/OWNER/agy-harness-kit
+        shell: python
+        run: |
+          import json, subprocess, sys
+          from pathlib import Path
+          ver = json.loads(Path("plugins/agy-harness/plugin.json").read_text(encoding="utf-8"))["version"]
+          subprocess.run(
+              [sys.executable, "scripts/package_release.py", "--version", ver, "--repo-url", "https://github.com/trexstudio-bot/agy-harness-kit"],
+              check=True,
+          )
 
       - name: Test install.sh lifecycle in isolated HOME (Unix)
         if: runner.os != 'Windows'
