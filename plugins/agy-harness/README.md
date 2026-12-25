@@ -1,16 +1,16 @@
-# AGY Agent Harness (v3.7.1)
+# AGY Agent Harness (v3.8.0)
 
-Deterministic safety guardrails, multi-file anti-drift verification, L2 memory hydration, and telemetry self-auditing packaged as a single Antigravity global plugin — **zero third-party dependencies** (pure Python 3.9+ stdlib) and lean always-on rules (7 lines / ~1.8 KB / ~522 tokens per turn).
+Post-trust deterministic safety guardrails, multi-file anti-drift verification, L2 memory hydration, and telemetry self-auditing packaged as a single Antigravity 2.43.1+ global plugin — **zero third-party dependencies** (pure Python 3.9+ stdlib) and lean always-on rules (7 lines / ~1.8 KB / ~520 tokens per turn). Complements native AGY Workspace Trust (Restricted Mode), `/btw`, `/rewind`, and per-turn `/diff`.
 
 ## Included Components
 - **Lean & Conditional Rules (`rules/`)**:
-  - `AGENTS.md`: Always-on 7-line core engineering principles (English default; optional Cantonese pack at `locales/AGENTS.zh-HK.md`).
+  - `AGENTS.md`: Always-on 7-line core engineering principles (English default; 9 zero-bloat locale packs under `locales/AGENTS.<lang>.md`: `en`, `zh-HK`, `zh-TW`, `zh-CN`, `ja`, `ko`, `es`, `de`, `fr`, plus lazy-loaded hook verdicts in `locales/messages/<lang>.json`).
   - `docker-sandbox.md` (`trigger: model_decision`): Non-root Docker & `gVisor` isolation baseline.
   - `memory-discipline.md` (`trigger: model_decision`): L1/L2 memory discipline and anti-self-modification red lines.
 - **Deterministic Lifecycle Hooks (`hooks.json` + `scripts/`)**:
   - `SessionStart` (`session_context.py --session-start`): Hydrates lean L2 status (`git`, `features.json`, `task_plan.md`, `progress.md`) and pins a worktree-scoped `base_sha`.
-  - `PreInvocation` (`session_context.py --pre-invocation`): Zero-noise pass-through (`{}`) on `invocationNum > 0`; real-token context-rot metering on `invocationNum == 0` (160K warn / 240K critical on 1M-window models, reset cleanly on `/compact` and `CHECKPOINT`).
-  - `PreToolUse` (`pre_tool_guard.py`): Hard `deny` on destructive host ops (POSIX, PowerShell, polyglot), Docker escapes (including Windows named pipes), private keys, credential directories, hardcoded live secrets, and BiDi/Trojan-Source Unicode smuggling; `force_ask` (auto fail-closed under `AGY_UNATTENDED=1`) on destructive Git, `.env` reads, env dumps, unsafe code patterns, `git push` pre-flight diff scans, untrusted-repo indirect prompt-injection reads (`AGENTS.md`, `CLAUDE.md`, `.cursorrules`, `.github/copilot-instructions.md`), and harness anti-tampering (including `~/.gemini/config/agy-harness.json`).
+  - `PreInvocation` (`session_context.py --pre-invocation`): Zero-noise pass-through (`{}`) on `invocationNum > 0`; real-token context-rot metering on `invocationNum == 0` (160K warn / 240K critical across `neon`, `helium`, `carbon`, `hydrogen`, and 1M-window models, reset cleanly on `/compact` and `CHECKPOINT`).
+  - `PreToolUse` (`pre_tool_guard.py`): Hard `deny` on destructive host ops (POSIX, PowerShell, polyglot), Docker escapes (including Windows named pipes), private keys, credential directories, hardcoded live secrets, and BiDi/Trojan-Source Unicode smuggling; `force_ask` (auto fail-closed under `AGY_UNATTENDED=1`) on destructive Git, `.env` reads, env dumps, unsafe code patterns, `git push` pre-flight diff scans, untrusted-repo indirect prompt-injection reads (`AGENTS.md`, `CLAUDE.md`, `.cursorrules`, `.github/copilot-instructions.md`), and harness anti-tampering (including `~/.gemini/config/agy-harness.json`). When sibling `context-mode` is co-installed and enabled, runs `context_mode_hook.evaluate_payload()` **in-process** after security gates allow — eliminating the second Python cold-start process.
   - `PostToolUse` (`stop_verify.py --post-tool`): Worktree-scoped dirty marker and instant syntax validation for modified harness configs/scripts.
   - `Stop` (`stop_verify.py`): Static Python AST duplicate-definition & duplicate-key checks, `.mjs`/`.cjs`/`.json` validation, empty-repo / root-commit / `--amend` safe anti-reward-hacking diff gate (catches deleted test files & newly added `@ts-ignore`/`pytest.mark.skip`), Trust-Gate cross-file typecheckers (`tsc`, `pyright`, `cargo check`, `go vet`), and container-first verification.
 - **External User & Project Configuration (`scripts/harness_config.py`)**:

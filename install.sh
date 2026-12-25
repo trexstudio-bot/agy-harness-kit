@@ -7,7 +7,7 @@
 #   ./install.sh --plugins agy-harness,skill-guard    # Install selected plugins
 #   ./install.sh --lang zh-HK                         # Install with Cantonese rule pack
 #   ./install.sh --upgrade                            # Backup existing plugins & upgrade
-#   ./install.sh --upgrade --version v3.7.1           # Upgrade to a pinned git tag
+#   ./install.sh --upgrade --version v3.8.0           # Upgrade to a pinned git tag
 #   ./install.sh --rollback                           # Restore latest pre-upgrade backup
 #   ./install.sh --uninstall [--purge-config]         # Cleanly remove kit plugins
 #   ./install.sh --dry-run                            # Preview actions without writing
@@ -106,9 +106,14 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-if [[ -n "$LANG_PACK" && "$LANG_PACK" != "en" && "$LANG_PACK" != "zh-HK" ]]; then
-  log_err "Unsupported --lang '$LANG_PACK' (supported: en, zh-HK)"
-  exit 2
+if [[ -n "$LANG_PACK" ]]; then
+  case "$LANG_PACK" in
+    en|zh-HK|zh-TW|zh-CN|ja|ko|es|de|fr) ;;
+    *)
+      log_err "Unsupported --lang '$LANG_PACK' (supported: en, zh-HK, zh-TW, zh-CN, ja, ko, es, de, fr)"
+      exit 2
+      ;;
+  esac
 fi
 
 IFS=',' read -r -a SELECTED_PLUGINS <<< "$PLUGINS_CSV"
@@ -199,16 +204,92 @@ PY
 }
 
 apply_locale_pack() {
-  local plugin_dir="$1"
-  local lang="$2"
-  if [[ "$lang" == "zh-HK" && -f "$plugin_dir/locales/AGENTS.zh-HK.md" ]]; then
+  local src_dir="$1"
+  local plugin_dir="$2"
+  local lang="$3"
+  local probe_file="$plugin_dir/locales/AGENTS.$lang.md"
+  [[ $DRY_RUN -eq 1 ]] && probe_file="$src_dir/locales/AGENTS.$lang.md"
+  if [[ -n "$lang" && -f "$probe_file" ]]; then
     if [[ $DRY_RUN -eq 1 ]]; then
-      log_info "[dry-run] Would apply zh-HK locale rule pack to $plugin_dir/rules/AGENTS.md"
+      log_info "[dry-run] Would apply $lang locale rule pack to $plugin_dir/rules/AGENTS.md"
     else
-      cp "$plugin_dir/locales/AGENTS.zh-HK.md" "$plugin_dir/rules/AGENTS.md"
-      log_ok "Applied zh-HK locale pack to $(basename "$plugin_dir")/rules/AGENTS.md"
+      cp "$plugin_dir/locales/AGENTS.$lang.md" "$plugin_dir/rules/AGENTS.md"
+      log_ok "Applied $lang locale pack to $(basename "$plugin_dir")/rules/AGENTS.md"
     fi
   fi
+}
+
+sync_context_mode_hook_delegation() {
+  local assume_harness_removed="${1:-0}"
+  local ctx_hooks="$PLUGINS_DIR/context-mode/hooks.json"
+  [[ -f "$ctx_hooks" ]] || return 0
+  local status
+  status="$(python3 - "$PLUGINS_DIR" "$ctx_hooks" "$assume_harness_removed" "$DRY_RUN" <<'PY'
+import json, sys
+from pathlib import Path
+
+pdir = Path(sys.argv[1])
+ctx_hooks = Path(sys.argv[2])
+assume_removed = sys.argv[3] == "1"
+dry_run = sys.argv[4] == "1"
+
+def harness_can_delegate() -> bool:
+    if assume_removed:
+        return False
+    hdir = pdir / "agy-harness"
+    pjson = hdir / "plugin.json"
+    ptg = hdir / "scripts" / "pre_tool_guard.py"
+    if not pjson.is_file() or not ptg.is_file():
+        return False
+    enabled = True
+    try:
+        pdata = json.loads(pjson.read_text(encoding="utf-8"))
+        if isinstance(pdata, dict) and pdata.get("disabled") is True:
+            enabled = False
+    except Exception:
+        return False
+    cfg_file = pdir.parent / "config.json"
+    if cfg_file.is_file():
+        try:
+            cfg = json.loads(cfg_file.read_text(encoding="utf-8"))
+            meta = ((cfg.get("plugins") or {}).get("agy-harness")) if isinstance(cfg, dict) else None
+            if isinstance(meta, dict) and "enabled" in meta:
+                enabled = bool(meta.get("enabled"))
+        except Exception:
+            pass
+    if not enabled:
+        return False
+    try:
+        return "_check_sibling_context_mode" in ptg.read_text(encoding="utf-8", errors="ignore")
+    except Exception:
+        return False
+
+want_enabled = not harness_can_delegate()
+try:
+    data = json.loads(ctx_hooks.read_text(encoding="utf-8"))
+    g = data.get("context-mode-antigravity-guard") if isinstance(data, dict) else None
+    if not isinstance(g, dict):
+        print("skip")
+        raise SystemExit(0)
+    if dry_run:
+        print(f"dry:{'true' if want_enabled else 'false'}")
+        raise SystemExit(0)
+    if g.get("enabled") is not want_enabled:
+        g["enabled"] = want_enabled
+        ctx_hooks.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        print(f"changed:{'true' if want_enabled else 'false'}")
+    else:
+        print(f"unchanged:{'true' if want_enabled else 'false'}")
+except Exception:
+    print("error")
+PY
+)"
+  case "$status" in
+    dry:*) log_info "[dry-run] Would set context-mode/hooks.json enabled=${status#dry:}" ;;
+    changed:false|unchanged:false) log_ok "Delegated context-mode PreToolUse hook to agy-harness (single-process mode)" ;;
+    changed:true|unchanged:true) log_ok "Restored standalone context-mode PreToolUse hook (enabled=true)" ;;
+    error) log_warn "Could not update context-mode/hooks.json delegation state" ;;
+  esac
 }
 
 if [[ "$MODE" == "rollback" ]]; then
@@ -233,12 +314,15 @@ if [[ "$MODE" == "rollback" ]]; then
     fi
   done
   log_info "Restart Antigravity (or toggle plugins in Settings -> Plugins) to reload."
+  sync_context_mode_hook_delegation
   exit 0
 fi
 
 if [[ "$MODE" == "uninstall" ]]; then
+  ASSUME_HARNESS_REMOVED=0
   for p in "${SELECTED_PLUGINS[@]}"; do
     [[ -z "$p" ]] && continue
+    [[ "$p" == "agy-harness" && $DRY_RUN -eq 1 ]] && ASSUME_HARNESS_REMOVED=1
     dst="$PLUGINS_DIR/$p"
     if [[ -d "$dst" ]]; then
       if [[ $DRY_RUN -eq 1 ]]; then
@@ -251,6 +335,7 @@ if [[ "$MODE" == "uninstall" ]]; then
       log_info "Not installed: $p"
     fi
   done
+  sync_context_mode_hook_delegation "$ASSUME_HARNESS_REMOVED"
   if [[ $PURGE_CONFIG -eq 1 && -f "$CONFIG_FILE" ]]; then
     if [[ $DRY_RUN -eq 1 ]]; then
       log_info "[dry-run] Would remove $CONFIG_FILE"
@@ -294,9 +379,21 @@ if [[ -z "$EFFECTIVE_LANG" && -f "$CONFIG_FILE" ]]; then
   EFFECTIVE_LANG="$(python3 - "$CONFIG_FILE" <<'PY'
 import json, sys
 from pathlib import Path
+ALIASES = {
+    "en": "en", "en-us": "en", "en-gb": "en",
+    "zh-hk": "zh-HK", "yue": "zh-HK", "cantonese": "zh-HK",
+    "zh-tw": "zh-TW", "zh-hant": "zh-TW",
+    "zh-cn": "zh-CN", "zh-hans": "zh-CN", "zh-sg": "zh-CN", "zh": "zh-CN",
+    "ja": "ja", "ja-jp": "ja", "jp": "ja",
+    "ko": "ko", "ko-kr": "ko", "kr": "ko",
+    "es": "es", "es-es": "es", "es-mx": "es",
+    "de": "de", "de-de": "de",
+    "fr": "fr", "fr-fr": "fr",
+}
 try:
-    d = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-    print(d.get("language", "en") if isinstance(d, dict) else "en")
+    d = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8-sig"))
+    raw = str(d.get("language", "en") if isinstance(d, dict) else "en").strip().lower().replace("_", "-")
+    print(ALIASES.get(raw, "en"))
 except Exception:
     print("en")
 PY
@@ -337,7 +434,7 @@ for p in "${SELECTED_PLUGINS[@]}"; do
     chmod +x "$dst/scripts/"*.py 2>/dev/null || true
     log_ok "Installed $p -> $dst"
   fi
-  apply_locale_pack "$dst" "$EFFECTIVE_LANG"
+  apply_locale_pack "$src" "$dst" "$EFFECTIVE_LANG"
 
   if [[ "$p" == "context-mode" && $SKIP_NPM -eq 0 ]]; then
     if command -v npm >/dev/null 2>&1; then
@@ -349,10 +446,12 @@ for p in "${SELECTED_PLUGINS[@]}"; do
         log_ok "context-mode Node dependencies ready"
       fi
     else
-      log_warn "npm not found in PATH — skipped context-mode Node dependency install (re-run after installing Node.js 18+)"
+      log_warn "npm not found in PATH — skipped context-mode Node dependency install (re-run after installing Node.js 24.15+)"
     fi
   fi
 done
+
+sync_context_mode_hook_delegation
 
 if [[ -n "$LANG_PACK" ]]; then
   merge_user_config_lang "$LANG_PACK"

@@ -145,8 +145,33 @@ def main() -> int:
                 f"rc={p_node.returncode} keys={got_keys} err={p_node.stderr.strip()}",
             )
 
+    # v2.5.0 importable evaluate_payload() & AGY_CTX_HOOK_DELEGATED double-exec guard
+    import importlib.util
+    import os
+
+    spec = importlib.util.spec_from_file_location("cm_hook_v25", str(HOOK_SCRIPT))
+    assert spec and spec.loader
+    cm_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(cm_mod)
+    total_cases += 4
+    check("v2.5 evaluate_payload overwrite git log", cm_mod.evaluate_payload({"toolCall": {"name": "run_command", "args": {"CommandLine": "git log"}}}) == {"decision": "allow", "overwrite": {"CommandLine": "git log -n 30 --oneline"}})
+    check("v2.5 evaluate_payload deny find", cm_mod.evaluate_payload({"toolCall": {"name": "run_command", "args": {"CommandLine": "find . -name '*.py'"}}}).get("decision") == "deny")
+    check("v2.5 evaluate_payload handles blank CommandLine + cmd fallback", cm_mod.evaluate_payload({"tool_call": {"name": "run_command", "args": {"CommandLine": "   ", "cmd": "find . -name '*.py'"}}}).get("decision") == "deny")
+    env_del = os.environ.copy()
+    env_del["AGY_CTX_HOOK_DELEGATED"] = "1"
+    p_del = subprocess.run([sys.executable, str(HOOK_SCRIPT)], input=json.dumps({"toolCall": {"name": "run_command", "args": {"CommandLine": "find . -name '*.py'"}}}), text=True, encoding="utf-8", errors="replace", capture_output=True, check=True, env=env_del)
+    check("v2.5 AGY_CTX_HOOK_DELEGATED=1 skips duplicate standalone block", json.loads(p_del.stdout.strip()) == {"decision": "allow"}, p_del.stdout)
+
     print(f"TOTAL FAILS: {fails} / {total_cases}")
     return 1 if fails else 0
+
+
+import unittest
+
+
+class ContextModeHookTests(unittest.TestCase):
+    def test_context_mode_hook_suite(self) -> None:
+        self.assertEqual(main(), 0)
 
 
 if __name__ == "__main__":

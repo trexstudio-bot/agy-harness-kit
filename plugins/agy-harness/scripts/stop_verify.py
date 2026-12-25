@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Global workspace-aware Stop & PostToolUse verification gate for agy-harness (v3.7).
+"""Global workspace-aware Stop & PostToolUse verification gate for agy-harness (v3.8).
 
 Python 3 standard library only (zero third-party dependencies).
 Designed for global plugin use:
@@ -32,7 +32,7 @@ for _stream in (sys.stdin, sys.stdout, sys.stderr):
     if hasattr(_stream, "reconfigure"):
         _stream.reconfigure(encoding="utf-8", errors="replace")
 
-from harness_config import HarnessConfig, load_config
+from harness_config import HarnessConfig, load_config, tr
 
 SKIP_TERMINATION_REASONS = {
     "USER_CANCELED",
@@ -1649,7 +1649,7 @@ def _main_impl() -> int:
                 seen_cf.add(rel)
 
     cfg = load_config(repo_root)
-    is_zh = cfg.is_zh
+    lang = cfg.language
     failures: list[str] = []
     failed_rules: list[str] = []
 
@@ -1674,22 +1674,21 @@ def _main_impl() -> int:
     blind_thr = cfg.blind_review_threshold
     if cfg.is_disabled("blind_review") or changed_src_cnt < blind_thr:
         blind_note = ""
-    elif is_zh:
-        blind_note = (
-            f"[agy-harness] 本次改動涉及 {changed_src_cnt} 個源碼檔（>={blind_thr}），建議開新上下文執行 `workflow-review-fix` 做盲審覆核。"
-        )
     else:
-        blind_note = (
-            f"[agy-harness] {changed_src_cnt} source files changed (>={blind_thr}); "
-            "consider running a fresh-context blind review via `workflow-review-fix`."
+        blind_note = tr(
+            lang,
+            "stop_blind_note",
+            "[agy-harness] {count} source files changed (>={thr}); consider running a fresh-context blind review via `workflow-review-fix`.",
+            count=changed_src_cnt,
+            thr=blind_thr,
         )
 
     if failures:
         _record_stop_telemetry(failed_rules, "continue")
-        header = (
-            "[agy-harness] 收工前確定性驗證未通過，請修正以下問題後再結束：\n"
-            if is_zh
-            else "[agy-harness] Deterministic Stop verification failed; please fix before finishing:\n"
+        header = tr(
+            lang,
+            "stop_header",
+            "[agy-harness] Deterministic Stop verification failed; please fix before finishing:\n",
         )
         reason = header + "\n".join(f"- {item}" for item in failures)
         if blind_note:

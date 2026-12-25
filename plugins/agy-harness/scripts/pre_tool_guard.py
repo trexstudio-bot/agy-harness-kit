@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Global PreToolUse security, secret-read, BiDi/Trojan-Source, git-push SAST & anti-tampering gate (v3.7).
+"""Global PreToolUse security, secret-read, BiDi/Trojan-Source, git-push SAST & anti-tampering gate (v3.8).
 
 Python 3 standard library only (zero third-party dependencies).
 Cross-platform (macOS / Linux / Windows) with keyword-gated lazy regex compilation
@@ -34,7 +34,7 @@ for _stream in (sys.stdin, sys.stdout, sys.stderr):
     if hasattr(_stream, "reconfigure"):
         _stream.reconfigure(encoding="utf-8", errors="replace")
 
-from harness_config import HarnessConfig, load_config
+from harness_config import HarnessConfig, load_config, tr, translate_verdict
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[1]
 PLUGINS_DIR = Path.home() / ".gemini" / "config" / "plugins"
@@ -462,7 +462,12 @@ _HTML_COMMENT_BODY_RE = re.compile(
 
 
 def _msg(en: str, zh: str) -> str:
-    return zh if _ACTIVE_CFG.is_zh else en
+    lang = _ACTIVE_CFG.language
+    if lang == "en":
+        return en
+    if lang == "zh-HK":
+        return zh
+    return translate_verdict(lang, en)
 
 
 def _verdict(decision: str, reason: str, rule_id: str) -> tuple[str, str]:
@@ -482,7 +487,12 @@ def _record_telemetry(rule_id: str, decision: str) -> None:
         pass
 
 
-def emit(decision: str, reason: str | None = None, rule_id: str | None = None) -> None:
+def emit(
+    decision: str,
+    reason: str | None = None,
+    rule_id: str | None = None,
+    overwrite: dict[str, str] | None = None,
+) -> None:
     if decision == "force_ask" and os.environ.get("AGY_UNATTENDED") == "1":
         decision = "deny"
         reason = (reason or "") + _msg(
@@ -494,6 +504,8 @@ def emit(decision: str, reason: str | None = None, rule_id: str | None = None) -
     payload: dict[str, Any] = {"decision": decision}
     if reason:
         payload["reason"] = reason
+    if decision == "allow" and overwrite:
+        payload["overwrite"] = overwrite
     sys.stdout.write(json.dumps(payload, ensure_ascii=False) + "\n")
     sys.stdout.flush()
 
@@ -757,13 +769,23 @@ def classify_sensitive_secret(raw_path: str, *, match_globs: bool = False) -> tu
 
 
 def _secret_reason(prefix: str, decision: str, label: str, via: str) -> str:
-    if _ACTIVE_CFG.is_zh:
-        if decision == "deny":
-            return f"[{prefix}] 硬性攔截{via}高危機密／私鑰 `{label}`（防審批疲勞誤放行；確需讀取請先由用戶設 AGY_ALLOW_SECRET_READ=1）。"
-        return f"[{prefix}] 偵測到{via}機密檔 `{label}`，必須經用戶明確批准先可放行。"
     if decision == "deny":
-        return f"[{prefix}] Hard-blocked {via} high-risk secret/private key `{label}` (prevents approval-fatigue leaks; set AGY_ALLOW_SECRET_READ=1 only if intentionally required)."
-    return f"[{prefix}] Detected {via} sensitive file `{label}`; explicit user approval is required."
+        return tr(
+            _ACTIVE_CFG.language,
+            "secret_deny_msg",
+            "[{prefix}] Hard-blocked {via} high-risk secret/private key `{label}` (prevents approval-fatigue leaks; set AGY_ALLOW_SECRET_READ=1 only if intentionally required).",
+            prefix=prefix,
+            via=via,
+            label=label,
+        )
+    return tr(
+        _ACTIVE_CFG.language,
+        "secret_ask_msg",
+        "[{prefix}] Detected {via} sensitive file `{label}`; explicit user approval is required.",
+        prefix=prefix,
+        via=via,
+        label=label,
+    )
 
 
 def _strip_quotes_for_shell_write(text: str) -> str:
@@ -2223,6 +2245,83 @@ def check_file_tool(tool_name: str, args: dict[str, Any], target_root: Path | No
     return safety_verdict
 
 
+_CTX_HOOK_CACHE: tuple[str, int, Any] | None = None
+
+
+def _is_sibling_ctx_enabled(plugins_dir: Path, ctx_dir: Path) -> bool:
+    """Respect explicit plugin disablement in config.json (override) or plugin.json."""
+    cfg_file = plugins_dir.parent / "config.json"
+    if cfg_file.is_file():
+        try:
+            cfg_data = json.loads(cfg_file.read_text(encoding="utf-8"))
+            meta = ((cfg_data.get("plugins") or {}).get("context-mode")) if isinstance(cfg_data, dict) else None
+            if isinstance(meta, dict) and "enabled" in meta:
+                return bool(meta.get("enabled"))
+        except (OSError, ValueError):
+            pass
+    pjson = ctx_dir / "plugin.json"
+    if pjson.is_file():
+        try:
+            pdata = json.loads(pjson.read_text(encoding="utf-8"))
+            if isinstance(pdata, dict) and pdata.get("disabled") is True:
+                return False
+        except (OSError, ValueError):
+            pass
+    return True
+
+
+def _check_sibling_context_mode(payload: dict[str, Any], tool_name: str) -> dict[str, Any] | None:
+    """Invoke sibling context-mode PreToolUse checks in-process to avoid dual-Python cold start."""
+    global _CTX_HOOK_CACHE
+    if tool_name not in ("run_command", "read_file", "view_file"):
+        return None
+    if os.environ.get("AGY_DISABLE_COMBINED_CTX_HOOK") == "1":
+        return None
+    plugins_dir = PLUGIN_ROOT.parent
+    ctx_dir = plugins_dir / "context-mode"
+    hook_path = ctx_dir / "scripts" / "context_mode_hook.py"
+    if not hook_path.is_file() or ctx_dir.is_symlink() or hook_path.is_symlink():
+        return None
+    try:
+        resolved_ctx = ctx_dir.resolve()
+        resolved_ctx.relative_to(plugins_dir.resolve())
+        resolved_hook = hook_path.resolve()
+        resolved_hook.relative_to(resolved_ctx)
+        if not _is_sibling_ctx_enabled(plugins_dir, ctx_dir):
+            return None
+        mtime_ns = resolved_hook.stat().st_mtime_ns
+        if _CTX_HOOK_CACHE and _CTX_HOOK_CACHE[0] == str(resolved_hook) and _CTX_HOOK_CACHE[1] == mtime_ns:
+            mod = _CTX_HOOK_CACHE[2]
+        else:
+            import importlib.util
+
+            mod_name = "_agy_sibling_context_mode_hook"
+            spec = importlib.util.spec_from_file_location(mod_name, str(resolved_hook))
+            if spec is None or spec.loader is None:
+                return None
+            mod = importlib.util.module_from_spec(spec)
+            sys.modules[mod_name] = mod
+            try:
+                spec.loader.exec_module(mod)
+            except Exception:
+                sys.modules.pop(mod_name, None)
+                raise
+            _CTX_HOOK_CACHE = (str(resolved_hook), mtime_ns, mod)
+        eval_fn = getattr(mod, "evaluate_payload", None)
+        if not callable(eval_fn):
+            return None
+        res = eval_fn(payload)
+        return res if isinstance(res, dict) else None
+    except Exception as exc:
+        try:
+            from harness_stats import record_crash
+
+            record_crash("context_mode_hook_inproc", exc)
+        except Exception:
+            pass
+        return None
+
+
 def _main_impl() -> int:
     global _ACTIVE_CFG, _LAST_RULE_ID
     _LAST_RULE_ID = "unknown"
@@ -2244,6 +2343,15 @@ def _main_impl() -> int:
     if file_verdict:
         emit(file_verdict[0], file_verdict[1])
         return 0
+    ctx_verdict = _check_sibling_context_mode(payload, tool_name)
+    if ctx_verdict:
+        if ctx_verdict.get("decision") == "deny":
+            emit("deny", ctx_verdict.get("reason"), rule_id="context_mode_throttle")
+            return 0
+        ow = ctx_verdict.get("overwrite")
+        if tool_name == "run_command" and isinstance(ow, dict) and ow:
+            emit("allow", overwrite=ow)
+            return 0
     emit("allow")
     return 0
 

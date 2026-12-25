@@ -1,7 +1,7 @@
 {
   "name": "context-mode",
   "displayName": "Context Mode",
-  "version": "2.4.1",
+  "version": "2.5.0",
   "description": "Antigravity-native plugin wrapper for mksglu/context-mode (macOS, Linux & Windows): combines a scrubbed-env local MCP sandbox (stripping *KEY*/*SECRET*/*TOKEN*/AWS_*/OCI_*/GITHUB_TOKEN) and SQLite FTS5 indexing with a zero-dependency PreToolUse output-throttling gate (bounded git log / docker logs / tree rewrites, PowerShell Get-Content bounds, heredoc safety, and >64KB file guards).",
   "logo": "assets/logo.svg",
   "repository": "https://github.com/mksglu/context-mode",

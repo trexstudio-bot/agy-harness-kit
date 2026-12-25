@@ -8,21 +8,25 @@ description: >-
   Top-6 edge cases and anti-cheat). Use for multi-file reviews, batch bug fixes, refactors, or >=4-file verification.
 ---
 
-# Blind Adversarial Review & Parallel Fix (`/run-workflow` Blueprint v3.6)
+# Blind Adversarial Review & Parallel Fix (`/run-workflow` Blueprint v3.8)
 
-> **Unhobbling routing gate**: For <=2 files, fix directly with **Orchestrator (Neon) / Neon High**
-> (avoids ~55% subagent overhead). Use this blueprint for multi-file reviews, batch bug fixes, or
-> fresh-context blind review after >=4 changed source files or security rule edits. For long-horizon
-> migrations or deep security audits (via `/swarm` or `invoke_subagent`), consider **Gemini Carbon (High)**.
+> **Unhobbling routing gate (AGY 2.43.1+ / CLI 1.6.4+)**: For <=2 files, fix directly with
+> **Orchestrator (Neon) / Neon High** (avoids ~55% subagent overhead). Route blind adversarial review
+> to **Neon** (or **Gemini Carbon (High)** for long migrations/security audits), and fast parallel
+> fix/debug/QA workers to **Helium** (`worker_model="Gemini Helium (Medium)"` where enabled, default
+> `"flash"`). Use `/btw` for side checks without polluting L1 context, per-turn `/diff` to inspect
+> edits, and `/rewind` (double-Esc) to roll back cleanly.
 
-Enforces **Model Tiering + Budget Guardrail + Blind Adversarial Review**:
-- **Lead Reviewer (`inherit`, read-only)**: Never trusts worker claims; inspects only real `git diff`, `out_of_scope_files`, and real verification output for Top-6 failure classes (weakened/deleted tests or harness tampering, cross-file caller/signature drift or duplicate definitions, null/edge crashes, offline/double-click races, unverified UI/3D layout regressions missing `browser` or `spatial-ui-gate` checks, hardcoded secrets or hidden BiDi/Trojan-Source characters).
-- **Parallel Workers (`flash`, `workspace="branch"`, wrapped in `with_budget()`)**: Write a failing minimal repro test before fixing bugs, run project verification (`npm run verify` / `pyright` / `ruff` inside Docker sandbox when available), and return raw `git diff` + raw test output.
+Enforces **Neon + Helium Model Tiering + Budget Guardrail + Blind Adversarial Review**:
+- **Lead Reviewer (Neon / Carbon, read-only)**: Never trusts worker claims; inspects only real `git diff`, `out_of_scope_files`, and real verification output for Top-6 failure classes (weakened/deleted tests or harness tampering, cross-file caller/signature drift or duplicate definitions, null/edge crashes, offline/double-click races, unverified UI/3D layout regressions missing `browser` or `spatial-ui-gate` checks, hardcoded secrets or hidden BiDi/Trojan-Source characters).
+- **Parallel Workers (Helium / `flash`, `workspace="branch"`, wrapped in `with_budget()`)**: Write a failing minimal repro test before fixing bugs, run project verification (`npm run verify` / `pyright` / `ruff` inside Docker sandbox when available), and return raw `git diff` + raw test output.
 
 Read the built-in `run-workflow` skill first and ensure the workspace has `.git`.
 
 ```python
 scope = args.get("scope", "entire repository")
+reviewer_model = args.get("reviewer_model", "inherit")  # Run parent on Neon (or pass "Gemini Carbon (High)" for deep audits)
+worker_model = args.get("worker_model", "flash")        # Fast parallel fixes/QA: pass "Gemini Helium (Medium)" where available
 max_tokens = int(args.get("max_tokens", 1_500_000))
 max_seconds = int(args.get("max_seconds", 600))
 
@@ -38,7 +42,7 @@ reviewer = agent(
         "Unicode smuggling, or credential leaks."
     ),
     type_name="research",
-    model="inherit",
+    model=reviewer_model,
     role="Adversarial Blind Reviewer",
 )
 
@@ -88,7 +92,7 @@ if issues:
                     schema=fix_schema,
                     type_name="self",
                     workspace="branch",
-                    model="flash",
+                    model=worker_model,
                     role=f"Fix Worker {item['id']}",
                 ),
             ),

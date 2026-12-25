@@ -80,7 +80,77 @@ _ASCII_SPACE = frozenset({9, 10, 11, 12, 13, 32})
 _ASCII_WORD = _ASCII_DIGITS | frozenset(range(65, 91)) | frozenset(range(97, 123)) | {95}
 _ALL_CHARS = _ASCII_ALL | {_UNI_OTHER, _UNI_DIGIT, _UNI_WORD, _UNI_SPACE}
 
-ALLOWED_LANGUAGES = {"en", "zh-HK"}
+ALLOWED_LANGUAGES = frozenset({"en", "zh-HK", "zh-TW", "zh-CN", "ja", "ko", "es", "de", "fr"})
+_LANGUAGE_ALIASES: dict[str, str] = {
+    "en": "en", "en-us": "en", "en-gb": "en",
+    "zh-hk": "zh-HK", "zh_hk": "zh-HK", "yue": "zh-HK", "cantonese": "zh-HK",
+    "zh-tw": "zh-TW", "zh_tw": "zh-TW", "zh-hant": "zh-TW",
+    "zh-cn": "zh-CN", "zh_cn": "zh-CN", "zh-hans": "zh-CN", "zh-sg": "zh-CN", "zh": "zh-CN",
+    "ja": "ja", "ja-jp": "ja", "jp": "ja",
+    "ko": "ko", "ko-kr": "ko", "kr": "ko",
+    "es": "es", "es-es": "es", "es-mx": "es",
+    "de": "de", "de-de": "de",
+    "fr": "fr", "fr-fr": "fr",
+}
+_MESSAGES_DIR = Path(__file__).resolve().parents[1] / "locales" / "messages"
+_MESSAGES_CACHE: dict[str, dict[str, Any]] = {}
+
+
+def normalize_language(raw: str | None) -> str:
+    if not raw:
+        return "en"
+    key = raw.strip().lower().replace("_", "-")
+    return _LANGUAGE_ALIASES.get(key, "en")
+
+
+def load_messages(lang: str) -> dict[str, Any]:
+    """Lazy-load external hook message catalog (zero disk read when lang == 'en')."""
+    norm = normalize_language(lang)
+    if norm == "en" or norm not in ALLOWED_LANGUAGES:
+        return {}
+    cached = _MESSAGES_CACHE.get(norm)
+    if cached is not None:
+        return cached
+    mpath = _MESSAGES_DIR / f"{norm}.json"
+    data: dict[str, Any] = {}
+    if mpath.is_file():
+        try:
+            loaded = json.loads(mpath.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                data = loaded
+        except (OSError, ValueError):
+            data = {}
+    _MESSAGES_CACHE[norm] = data
+    return data
+
+
+def tr(lang: str, key: str, default: str, **kwargs: Any) -> str:
+    """Format a localized UI template with automatic fallback to English `default`."""
+    norm = normalize_language(lang)
+    template = default
+    if norm != "en":
+        ui = load_messages(norm).get("ui")
+        if isinstance(ui, dict) and isinstance(ui.get(key), str):
+            template = ui[key]
+    if not kwargs:
+        return template
+    try:
+        return template.format(**kwargs)
+    except (KeyError, ValueError, IndexError, AttributeError, TypeError):
+        return default.format(**kwargs)
+
+
+def translate_verdict(lang: str, en_text: str) -> str:
+    """Translate a static pre_tool_guard verdict via lazy-loaded JSON; fallback to English."""
+    norm = normalize_language(lang)
+    if norm == "en":
+        return en_text
+    verdicts = load_messages(norm).get("verdicts")
+    if isinstance(verdicts, dict):
+        val = verdicts.get(en_text)
+        if isinstance(val, str) and val:
+            return val
+    return en_text
 # Only non-Tier-1 ergonomics / optional checks may be toggled via global user config.
 DISABLABLE_CHECKS = frozenset({
     "blind_review",
@@ -115,7 +185,7 @@ def _read_json_dict(path: Path) -> dict[str, Any]:
     try:
         if not path.is_file():
             return {}
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
         return data if isinstance(data, dict) else {}
     except Exception:
         return {}
@@ -440,10 +510,7 @@ def load_config(workspace: Path | None = None) -> HarnessConfig:
 
     # Language: env > global config > default ("en")
     raw_lang = os.environ.get("AGY_HARNESS_LANG", "").strip() or str(gdata.get("language") or "en").strip()
-    if raw_lang.lower() in ("zh-hk", "zh_hk", "zh-tw", "yue", "cantonese"):
-        language = "zh-HK"
-    else:
-        language = "en"
+    language = normalize_language(raw_lang)
 
     # Global-only context thresholds
     ctx_window = _parse_positive_int(gdata.get("context_window_tokens"), minimum=1000)

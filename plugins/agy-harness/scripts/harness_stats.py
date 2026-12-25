@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Local-only subtractive telemetry & silent-crash counter for agy-harness (v3.7.0).
+"""Local-only subtractive telemetry & silent-crash counter for agy-harness (v3.8.0).
 
 Privacy & zero-bloat invariants:
 - Pure Python 3.9+ standard library only; zero network calls.
@@ -62,6 +62,7 @@ KNOWN_RULE_IDS: tuple[str, ...] = (
     "indirect_prompt_injection",
     "powershell_hidden_bypass",
     "supply_unscanned_skill_install",
+    "context_mode_throttle",
     "hook_internal_error",
     "stop_json_syntax",
     "stop_hook_syntax",

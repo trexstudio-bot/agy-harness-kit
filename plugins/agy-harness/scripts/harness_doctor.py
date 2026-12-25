@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unified health & integrity watchdog for agy-harness v3.7.0.
+"""Unified health & integrity watchdog for agy-harness v3.8.0.
 
 Checks in one fast deterministic pass:
 1. Deploy parity between workspace plugins/<name>/ and ~/.gemini/config/plugins/<name>/
@@ -111,6 +111,44 @@ def discover_parity_plugins(workspace: Path) -> list[str]:
     return found or list(PARITY_PLUGINS)
 
 
+def _load_plugins_enabled_map(target_plugins_dir: Path) -> dict[str, Any] | None:
+    cfg_file = target_plugins_dir.parent / "config.json"
+    try:
+        cfg_data = json.loads(cfg_file.read_text(encoding="utf-8"))
+        raw_map = cfg_data.get("plugins") if isinstance(cfg_data, dict) else None
+        return raw_map if isinstance(raw_map, dict) else None
+    except (PermissionError, OSError, json.JSONDecodeError):
+        return None
+
+
+def _is_delegated_ctx_hooks_diff(src_dir: Path, dst_dir: Path, target_plugins_dir: Path) -> bool:
+    """Allow installed context-mode/hooks.json to differ solely by enabled=false when delegating agy-harness is active."""
+    harness_dir = target_plugins_dir / "agy-harness"
+    ptg = harness_dir / "scripts" / "pre_tool_guard.py"
+    if not (harness_dir / "plugin.json").is_file() or not ptg.is_file():
+        return False
+    if not _is_plugin_enabled(harness_dir, _load_plugins_enabled_map(target_plugins_dir)):
+        return False
+    try:
+        if "_check_sibling_context_mode" not in ptg.read_text(encoding="utf-8", errors="ignore"):
+            return False
+        src_obj = json.loads((src_dir / "hooks.json").read_text(encoding="utf-8"))
+        dst_obj = json.loads((dst_dir / "hooks.json").read_text(encoding="utf-8"))
+        if not isinstance(src_obj, dict) or not isinstance(dst_obj, dict):
+            return False
+        s_guard = src_obj.get("context-mode-antigravity-guard")
+        d_guard = dst_obj.get("context-mode-antigravity-guard")
+        if not isinstance(s_guard, dict) or not isinstance(d_guard, dict):
+            return False
+        if d_guard.get("enabled") is not False:
+            return False
+        norm_dst = json.loads(json.dumps(dst_obj))
+        norm_dst["context-mode-antigravity-guard"]["enabled"] = s_guard.get("enabled", True)
+        return norm_dst == src_obj
+    except Exception:
+        return False
+
+
 def check_parity(workspace: Path, plugins_dir: Path | None = None) -> tuple[bool, str]:
     target_plugins_dir = plugins_dir if plugins_dir is not None else resolve_plugins_dir()
     gp = _find_plugin_source_dir(workspace)
@@ -118,6 +156,7 @@ def check_parity(workspace: Path, plugins_dir: Path | None = None) -> tuple[bool
         return True, "skip (workspace has no plugins/)"
     issues: list[str] = []
     checked = 0
+    delegated_note = ""
     for name in discover_parity_plugins(workspace):
         src = gp / name
         dst = target_plugins_dir / name
@@ -128,11 +167,14 @@ def check_parity(workspace: Path, plugins_dir: Path | None = None) -> tuple[bool
             issues.append(f"{name}: not installed in {dst}")
             continue
         diffs = compare_trees(src, dst)
+        if name == "context-mode" and diffs == ["modified: hooks.json"] and _is_delegated_ctx_hooks_diff(src, dst, target_plugins_dir):
+            diffs = []
+            delegated_note = " (context-mode hook delegated)"
         if diffs:
             issues.append(f"{name}: {', '.join(diffs[:4])}" + (f" (+{len(diffs)-4})" if len(diffs) > 4 else ""))
     if issues:
         return False, "; ".join(issues) + " | fix: run ./install.sh --upgrade (or install.ps1 -Upgrade)"
-    return True, f"{checked}/{checked} plugins byte-identical"
+    return True, f"{checked}/{checked} plugins byte-identical{delegated_note}"
 
 
 def check_syntax(plugins_dir: Path | None = None) -> tuple[bool, str]:
@@ -565,7 +607,7 @@ def apply_fixes(workspace: Path, plugins_dir: Path) -> list[dict[str, Any]]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="AGY Harness v3.7.0 full health doctor.")
+    parser = argparse.ArgumentParser(description="AGY Harness v3.8.0 full health doctor.")
     parser.add_argument("--workspace", default=os.getcwd(), help="Target workspace root.")
     parser.add_argument("--plugins-dir", default="", help="Override installed plugins directory.")
     parser.add_argument("--fix", action="store_true", help="Self-heal FTS5 KB, missing context-mode node_modules, and script permissions.")

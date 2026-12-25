@@ -1,6 +1,10 @@
-# Context Mode (Antigravity Plugin Wrapper v2.4.1)
+# Context Mode (Antigravity Plugin Wrapper v2.5.0)
 
-Self-contained Antigravity plugin wrapping the open-source [`mksglu/context-mode`](https://github.com/mksglu/context-mode) MCP server alongside an Antigravity-native `PreToolUse` output-throttling hook (`scripts/context_mode_hook.py`) and an env-scrubbing launcher (`scripts/launcher.mjs`).
+Self-contained Antigravity plugin wrapping the open-source [`mksglu/context-mode`](https://github.com/mksglu/context-mode) MCP server (`2.2.24`, upstream `readOnlyHint: true` already emitted on `ctx_search`, `ctx_resume`, and `ctx_stats`) alongside an importable Antigravity-native `PreToolUse` output-throttling hook (`scripts/context_mode_hook.py`) and an env-scrubbing launcher (`scripts/launcher.mjs`).
+
+## Single-Process Co-Install & Standalone Mode
+- When installed **together with `agy-harness`** via `install.sh` / `install.ps1`, the duplicate `context-mode-antigravity-guard` entry in the installed `hooks.json` is disabled so `agy-harness/scripts/pre_tool_guard.py` invokes `evaluate_payload()` **in-process** (eliminating the second Python cold start).
+- When installed **standalone** (or when `agy-harness` is uninstalled), `hooks.json` stays `enabled: true` so output throttling remains 100% active. Set `AGY_DISABLE_COMBINED_CTX_HOOK=1` to bypass in-process delegation or `AGY_CTX_HOOK_DELEGATED=1` to skip the standalone entrypoint.
 
 ## Key Capabilities
 - **Scrubbed-Env MCP Sandbox (`scripts/launcher.mjs`)**: Strips sensitive host variables (`*KEY*`, `*SECRET*`, `*TOKEN*`, `AWS_*`, `OCI_*`, `GITHUB_TOKEN`, etc.) before spawning the local MCP server while preserving legitimate `PATH` and runtime binaries.

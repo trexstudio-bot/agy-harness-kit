@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Global SessionStart L2 auto-hydration & PreInvocation context-rot guard (v3.7).
+"""Global SessionStart L2 auto-hydration & PreInvocation context-rot guard (v3.8).
 
 Python 3 standard library only (zero third-party dependencies).
 Strict adherence to Antigravity protojson hook schemas:
@@ -7,7 +7,7 @@ Strict adherence to Antigravity protojson hook schemas:
 - PreInvocation:
   * invocationNum != 0: immediate zero-noise fast-exit `{}` (no brittle mid-turn transcript regex nudges).
   * invocationNum == 0: pins worktree-scoped base_sha if missing; model-aware context window
-    (auto-detects 1M for Neon/Helium/Gemini-4/Opus-5.6 with calibrated 160K warn / 240K critical,
+    (auto-detects 1M for Neon/Helium/Carbon/Hydrogen/Gemini-4/Opus-5.6 with calibrated 160K warn / 240K critical,
     keeps 512K fallback when model unknown), tracking BOTH manual `/compact` AND automatic `CHECKPOINT`.
 """
 
@@ -28,13 +28,16 @@ for _stream in (sys.stdin, sys.stdout, sys.stderr):
     if hasattr(_stream, "reconfigure"):
         _stream.reconfigure(encoding="utf-8", errors="replace")
 
-from harness_config import HarnessConfig, load_config
+from harness_config import HarnessConfig, load_config, tr
 
 STATE_FILENAME = ".agy_context_guard_state.json"
 SESSION_BASE_SHA_NAME = ".agy_session_base_sha"
 COMPACT_CMD_RE = re.compile(r"^/compact(?:\s+[^?\n]{1,40})?$", re.IGNORECASE)
 USER_REQ_INNER_RE = re.compile(r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", re.DOTALL)
-ONE_MILLION_MODEL_RE = re.compile(r"(?:neon|helium|gemini-4|gemini-3|gemini-2\.5|opus-5\.6|sonnet-5\.6)", re.IGNORECASE)
+ONE_MILLION_MODEL_RE = re.compile(
+    r"(?:(?:^|[^a-z0-9])(?:neon|helium|carbon|hydrogen)(?:$|[^a-z0-9])|gemini-4|gemini-3|gemini-2\.5|opus-5\.6|sonnet-5\.6)",
+    re.IGNORECASE,
+)
 
 DEFAULT_WARN_TOKENS = 250_000
 DEFAULT_CRIT_TOKENS = 400_000
@@ -162,7 +165,7 @@ def _git_summary(repo_root: Path) -> str | None:
         return None
 
 
-def _features_summary(repo_root: Path, is_zh: bool = False) -> str | None:
+def _features_summary(repo_root: Path, lang: str = "en") -> str | None:
     fpath = repo_root / "features.json"
     if not fpath.is_file():
         return None
@@ -173,7 +176,7 @@ def _features_summary(repo_root: Path, is_zh: bool = False) -> str | None:
     try:
         data = json.loads(fpath.read_text(encoding="utf-8"))
     except Exception:
-        return "features.json: JSON 格式異常（建議檢查）" if is_zh else "features.json: invalid JSON (please inspect)"
+        return tr(lang, "features_invalid_json", "features.json: invalid JSON (please inspect)")
     items = data if isinstance(data, list) else (data.get("features") if isinstance(data, dict) else None)
     if not isinstance(items, list) or not items:
         return None
@@ -192,13 +195,11 @@ def _features_summary(repo_root: Path, is_zh: bool = False) -> str | None:
         if len(desc) > 64:
             desc = desc[:61] + "..."
         label = f"{fid} {desc}".strip()
-        if is_zh:
-            return f"features.json: {passed}/{total} 已通過；下一項：{label}"
-        return f"features.json: {passed}/{total} passing; next: {label}"
-    return f"features.json: {passed}/{total} 全部已通過" if is_zh else f"features.json: {passed}/{total} all passing"
+        return tr(lang, "features_next", "features.json: {passed}/{total} passing; next: {label}", passed=passed, total=total, label=label)
+    return tr(lang, "features_all_passing", "features.json: {passed}/{total} all passing", passed=passed, total=total)
 
 
-def _task_plan_summary(repo_root: Path, is_zh: bool = False) -> str | None:
+def _task_plan_summary(repo_root: Path, lang: str = "en") -> str | None:
     tpath = repo_root / "task_plan.md"
     if not tpath.is_file():
         return None
@@ -213,12 +214,10 @@ def _task_plan_summary(repo_root: Path, is_zh: bool = False) -> str | None:
         return None
     if len(title) > 72:
         title = title[:69] + "..."
-    if is_zh:
-        return f"task_plan.md: {title}（完成 {done} / 待辦 {pending}）"
-    return f"task_plan.md: {title} (done {done} / pending {pending})"
+    return tr(lang, "task_plan_line", "task_plan.md: {title} (done {done} / pending {pending})", title=title, done=done, pending=pending)
 
 
-def _progress_summary(repo_root: Path, is_zh: bool = False) -> list[str]:
+def _progress_summary(repo_root: Path, lang: str = "en") -> list[str]:
     ppath = repo_root / "progress.md"
     if not ppath.is_file():
         return []
@@ -248,9 +247,9 @@ def _progress_summary(repo_root: Path, is_zh: bool = False) -> list[str]:
                 break
 
     if last_date:
-        out.append(f"progress.md 最近更新：{last_date}" if is_zh else f"progress.md last updated: {last_date}")
+        out.append(tr(lang, "progress_updated", "progress.md last updated: {last_date}", last_date=last_date))
     for bullet in next_bullets:
-        out.append(f"下一步：{bullet}" if is_zh else f"Next: {bullet}")
+        out.append(tr(lang, "progress_next", "Next: {bullet}", bullet=bullet))
     return out
 
 
@@ -355,7 +354,7 @@ def _record_session_base_sha_if_missing(payload: dict[str, Any], repo_root: Path
             pass
 
 
-def _consume_previous_crash_alert(is_zh: bool) -> str | None:
+def _consume_previous_crash_alert(lang: str) -> str | None:
     """Fast-path check for previous-session hook crashes (single stat on clean sessions)."""
     override = os.environ.get("AGY_HARNESS_CRASH_FILE", "").strip()
     cpath = Path(override).expanduser() if override else (Path.home() / ".gemini" / "config" / "agy-harness-crashes.json")
@@ -373,16 +372,21 @@ def _consume_previous_crash_alert(is_zh: bool) -> str | None:
     hooks = info.get("hooks") or {}
     hooks_str = ", ".join(f"{k}:{v}" for k, v in sorted(hooks.items())) if isinstance(hooks, dict) and hooks else "unknown"
     last_err = str(info.get("last_error") or "Exception")
-    if is_zh:
-        return f"[agy-harness 崩潰預警] 上次會話錄得 {total} 次 Hook 未處理異常（{hooks_str}；最近={last_err}），建議執行 harness_doctor.py 檢查。"
-    return f"[agy-harness Crash Alert] {total} unhandled hook crash(es) recorded in previous session ({hooks_str}; last={last_err}). Run harness_doctor.py to inspect."
+    return tr(
+        lang,
+        "crash_alert",
+        "[agy-harness Crash Alert] {total} unhandled hook crash(es) recorded in previous session ({hooks_str}; last={last_err}). Run harness_doctor.py to inspect.",
+        total=total,
+        hooks_str=hooks_str,
+        last_err=last_err,
+    )
 
 
 def run_session_start(payload: dict[str, Any], cli_cwd: str | None = None) -> int:
     repo_root = resolve_target_root(payload, cli_cwd=cli_cwd)
     cfg = load_config(repo_root)
-    is_zh = cfg.is_zh
-    crash_alert = _consume_previous_crash_alert(is_zh)
+    lang = cfg.language
+    crash_alert = _consume_previous_crash_alert(lang)
 
     if repo_root is None:
         if crash_alert:
@@ -403,22 +407,22 @@ def run_session_start(payload: dict[str, Any], cli_cwd: str | None = None) -> in
             emit({})
         return 0
 
-    header = f"[agy-harness L2 自動注水] 工作區：{repo_root.name}" if is_zh else f"[agy-harness L2 Hydration] Workspace: {repo_root.name}"
+    header = tr(lang, "session_header", "[agy-harness L2 Hydration] Workspace: {workspace}", workspace=repo_root.name)
     summary_lines: list[str] = [header]
     if crash_alert:
         summary_lines.append(f"- {crash_alert}")
     if git_line:
         summary_lines.append(f"- {git_line}")
     if present_l2:
-        l2_lbl = "可用 L2 記憶檔" if is_zh else "L2 memory files"
+        l2_lbl = tr(lang, "l2_memory_files", "L2 memory files")
         summary_lines.append(f"- {l2_lbl}: {', '.join(present_l2)}")
-    feat = _features_summary(repo_root, is_zh=is_zh)
+    feat = _features_summary(repo_root, lang=lang)
     if feat:
         summary_lines.append(f"- {feat}")
-    plan = _task_plan_summary(repo_root, is_zh=is_zh)
+    plan = _task_plan_summary(repo_root, lang=lang)
     if plan:
         summary_lines.append(f"- {plan}")
-    for p_line in _progress_summary(repo_root, is_zh=is_zh):
+    for p_line in _progress_summary(repo_root, lang=lang):
         summary_lines.append(f"- {p_line}")
 
     emit(
@@ -588,7 +592,7 @@ def run_pre_invocation(payload: dict[str, Any]) -> int:
         emit({})
         return 0
 
-    # Model-aware context window: auto-detect 1M for Neon / Gemini-4 / Opus-5.6 while guarding coding Context Rot
+    # Model-aware context window: auto-detect 1M for Neon / Helium / Carbon / Hydrogen / Gemini-4 / Opus-5.6 while guarding coding Context Rot
     explicit_win = os.environ.get("AGY_CONTEXT_WINDOW_TOKENS", "").strip()
     if explicit_win.isdigit():
         window_tokens = max(1, int(explicit_win))
@@ -655,72 +659,57 @@ def run_pre_invocation(payload: dict[str, Any]) -> int:
     state[conv_id] = {"bucket": bucket, "compact": compact_count}
     _save_state(spath, state)
 
-    is_zh = cfg.is_zh
+    lang = cfg.language
+    sep = "，" if lang in ("zh-HK", "zh-TW", "zh-CN", "ja") else ", "
     if using_real_tokens and latest_tokens is not None:
         tok_k = max(1, round(latest_tokens / 1000))
         win_k = max(1, round(window_tokens / 1000))
         win_pct = min(100, round(latest_tokens * 100 / window_tokens))
-        meter_parts = [f"佔 {win_k:,}K 嘅 {win_pct}%" if is_zh else f"{win_pct}% of {win_k:,}K"]
+        meter_parts = [tr(lang, "meter_of", "{win_pct}% of {win_k}K", win_pct=win_pct, win_k=f"{win_k:,}")]
         if latest_model:
             meter_parts.append(latest_model)
         if latest_cache_pct is not None:
-            if is_zh:
-                cache_note = f"Cache 命中 {latest_cache_pct}%"
-                if latest_cache_pct < 50:
-                    cache_note += "（偏低，留意前綴變動）"
-            else:
-                cache_note = f"Cache hit {latest_cache_pct}%"
-                if latest_cache_pct < 50:
-                    cache_note += " (low — watch prefix churn)"
+            cache_note = tr(lang, "meter_cache", "Cache hit {cache_pct}%", cache_pct=latest_cache_pct)
+            if latest_cache_pct < 50:
+                cache_note += tr(lang, "meter_cache_low", " (low — watch prefix churn)")
             meter_parts.append(cache_note)
-        metric_str = (
-            f"約 {tok_k:,}K tokens（{'，'.join(meter_parts)}）"
-            if is_zh
-            else f"~{tok_k:,}K tokens ({', '.join(meter_parts)})"
+        metric_str = tr(
+            lang,
+            "meter_real_fmt",
+            "~{tok_k}K tokens ({parts})",
+            tok_k=f"{tok_k:,}",
+            parts=sep.join(meter_parts),
         )
     else:
         size_kb = max(1, size_bytes // 1024)
-        metric_str = f"{size_kb} KB（{line_count} 行）" if is_zh else f"{size_kb} KB ({line_count} lines)"
+        metric_str = tr(lang, "meter_size_fmt", "{size_kb} KB ({line_count} lines)", size_kb=size_kb, line_count=line_count)
 
     if bucket == "critical":
-        if is_zh:
-            sys_msg = (
-                f"[agy-harness 上下文膨脹高危預警] 當前上下文已達 {metric_str}。"
-                "請喺本輪結束前將關鍵決策、死胡同與下一步落盤至 `progress.md`，並主動建議用戶執行 `/compact` 或開新 Session 續做（避免長程多檔改碼 Context Rot）。"
-            )
-            user_md = (
-                f"> **[agy-harness 上下文提醒]** 當前上下文已達 **{metric_str}**，"
-                "建議完成呢一步後先落盤 `progress.md`，再執行 `/compact` 或開新 Session 保持高精準度。"
-            )
-        else:
-            sys_msg = (
-                f"[agy-harness Context Rot Critical] Context reached {metric_str}. "
-                "Before finishing this turn, persist key decisions, dead ends, and next steps to `progress.md`, "
-                "and recommend `/compact` or a fresh session to maintain multi-file coding accuracy."
-            )
-            user_md = (
-                f"> **[agy-harness Context Warning]** Context reached **{metric_str}**. "
-                "Persist handoff notes to `progress.md` and run `/compact` or open a fresh session."
-            )
+        sys_msg = tr(
+            lang,
+            "ctx_crit_sys",
+            "[agy-harness Context Rot Critical] Context reached {metric}. Before finishing this turn, persist key decisions, dead ends, and next steps to `progress.md`, and recommend `/compact` or a fresh session to maintain multi-file coding accuracy.",
+            metric=metric_str,
+        )
+        user_md = tr(
+            lang,
+            "ctx_crit_user",
+            "> **[agy-harness Context Warning]** Context reached **{metric}**. Persist handoff notes to `progress.md` and run `/compact` or open a fresh session.",
+            metric=metric_str,
+        )
     else:
-        if is_zh:
-            sys_msg = (
-                f"[agy-harness 上下文膨脹提醒] 當前上下文已達 {metric_str}。"
-                "如進入下一階段前，請適時將進度與實測結果寫入 `progress.md`，並留意是否需要 `/compact`。"
-            )
-            user_md = (
-                f"> **[agy-harness 上下文提示]** 當前上下文已累積 **{metric_str}**，"
-                "完成階段後可用 `/compact` 釋放上下文。"
-            )
-        else:
-            sys_msg = (
-                f"[agy-harness Context Warning] Context reached {metric_str}. "
-                "Save progress and test evidence to `progress.md` before the next phase and consider `/compact`."
-            )
-            user_md = (
-                f"> **[agy-harness Context Notice]** Context reached **{metric_str}**. "
-                "Consider running `/compact` after completing this milestone."
-            )
+        sys_msg = tr(
+            lang,
+            "ctx_warn_sys",
+            "[agy-harness Context Warning] Context reached {metric}. Save progress and test evidence to `progress.md` before the next phase and consider `/compact`.",
+            metric=metric_str,
+        )
+        user_md = tr(
+            lang,
+            "ctx_warn_user",
+            "> **[agy-harness Context Notice]** Context reached **{metric}**. Consider running `/compact` after completing this milestone.",
+            metric=metric_str,
+        )
 
     _emit_system_nudge(sys_msg, user_md)
     return 0

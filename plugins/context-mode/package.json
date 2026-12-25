@@ -4,6 +4,6 @@
   "private": true,
   "description": "Self-contained Antigravity plugin wrapper for mksglu/context-mode",
   "dependencies": {
-    "context-mode": "2.2.21"
+    "context-mode": "2.2.24"
   }
 }

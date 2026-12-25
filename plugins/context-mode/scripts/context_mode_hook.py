@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Antigravity-native PreToolUse hook for context-mode v2.4 (macOS + Windows).
+"""Antigravity-native PreToolUse hook for context-mode v2.5 (macOS + Windows).
+
+Importable via `evaluate_payload(payload)` so `agy-harness/scripts/pre_tool_guard.py`
+can invoke these checks in-process (eliminating dual-Python cold-start overhead when
+both plugins are installed), while remaining 100% functional standalone.
 
 Fixes & enhancements:
 - W4-22: Heredoc headers with trailing redirections (`cat <<'EOF' > notes.md`) keep the
@@ -19,10 +23,6 @@ import shlex
 import sys
 from pathlib import Path
 from typing import Any
-
-for _stream in (sys.stdin, sys.stdout, sys.stderr):
-    if hasattr(_stream, "reconfigure"):
-        _stream.reconfigure(encoding="utf-8", errors="replace")
 
 CAT_MAX_BYTES = 32 * 1024
 READ_FILE_MAX_BYTES = 64 * 1024
@@ -156,13 +156,13 @@ def emit_overwrite(arg_key: str, new_cmd: str) -> None:
 
 
 def extract_tool(payload: dict[str, Any]) -> tuple[str, dict[str, Any]]:
-    tc = payload.get("toolCall")
+    tc = payload.get("toolCall") if isinstance(payload.get("toolCall"), dict) else payload.get("tool_call")
     if isinstance(tc, dict):
         name = str(tc.get("name") or "").strip().lower()
         args = tc.get("args")
         return name, args if isinstance(args, dict) else {}
-    name = str(payload.get("tool_name") or "").strip().lower()
-    args = payload.get("tool_input")
+    name = str(payload.get("tool_name") or payload.get("toolName") or "").strip().lower()
+    args = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else payload.get("args")
     return name, args if isinstance(args, dict) else {}
 
 
@@ -240,7 +240,7 @@ def _check_single_segment(seg: str, effective_cwd: str | None) -> str | None:
         if not re.search(r"(?:^|\s)(?:-\d+|-n\s*\d+|--max-count(?:=|\s)\d+|--stat|--shortstat|--name-only)", seg):
             return (
                 "[context-mode 輸出截流] 偵測到無上限 `git log`，直接跑會塞爆 L1 上下文。"
-                "請改用 `ctx_execute` 過濾摘要，或加 `-n 20 --oneline` / `--stat` 截流後再執行"
+                "請改用 `ctx_execute` 過濾摘要，或加 `-n 30 --oneline` / `--stat` 截流後再執行"
                 "（確需全量可於指令開頭加 `CTX_HOOK_BYPASS=1`）。"
             )
 
@@ -452,18 +452,20 @@ def _resolve_cwd(payload: dict[str, Any]) -> str | None:
     return None
 
 
-def main() -> int:
-    payload = read_stdin_json()
-    if not payload:
-        emit_allow()
-        return 0
+def evaluate_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    """Pure PreToolUse evaluation (safe for in-process delegation from pre_tool_guard.py)."""
+    if not isinstance(payload, dict) or not payload:
+        return {"decision": "allow"}
     tool_name, args = extract_tool(payload)
     cwd = _resolve_cwd(payload)
 
     reason: str | None = None
     overwrite_pair: tuple[str, str] | None = None
     if tool_name == "run_command":
-        cmd_key = next((k for k in ("CommandLine", "commandLine", "command") if isinstance(args.get(k), str)), "CommandLine")
+        cmd_key = next(
+            (k for k in ("CommandLine", "commandLine", "command", "cmd") if isinstance(args.get(k), str) and args.get(k).strip()),
+            "CommandLine",
+        )
         cmd = args.get(cmd_key) or ""
         if isinstance(cmd, str):
             reason, rewritten = check_run_command(cmd, cwd)
@@ -473,11 +475,22 @@ def main() -> int:
         reason = check_read_file(args, cwd)
 
     if overwrite_pair:
-        emit_overwrite(overwrite_pair[0], overwrite_pair[1])
-    elif reason:
-        emit_deny(reason)
-    else:
+        return {"decision": "allow", "overwrite": {overwrite_pair[0]: overwrite_pair[1]}}
+    if reason:
+        return {"decision": "deny", "reason": reason}
+    return {"decision": "allow"}
+
+
+def main() -> int:
+    for _stream in (sys.stdin, sys.stdout, sys.stderr):
+        if hasattr(_stream, "reconfigure"):
+            _stream.reconfigure(encoding="utf-8", errors="replace")
+    if os.environ.get("AGY_CTX_HOOK_DELEGATED") == "1":
         emit_allow()
+        return 0
+    result = evaluate_payload(read_stdin_json())
+    sys.stdout.write(json.dumps(result, ensure_ascii=False) + "\n")
+    sys.stdout.flush()
     return 0
 
 

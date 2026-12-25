@@ -3,6 +3,28 @@
 All notable changes to **AGY Harness Kit** are documented in this file.
 This project adheres to [Semantic Versioning](https://semver.org/).
 
+## [3.8.0] - 2026-12-25
+
+### Changed & Optimized (Antigravity v2.43.1 + CLI v1.6.4 + Gemini Helium)
+- **Full 1M-window model detection & Neon+Helium routing (`session_context.py`, `AGENTS.md`, `locales/AGENTS.zh-HK.md`, `workflow-feature-fleet`, `workflow-review-fix`)**:
+  - Expanded `ONE_MILLION_MODEL_RE` to include bare `carbon` and `hydrogen` alongside `neon` and `helium` so no Gemini 4 family model falls back to 512K thresholds.
+  - Codified **Neon Orchestrator + Helium Subagent** routing: **Neon** (or **Carbon** for long audits/migrations) handles planning, architecture, and blind review; **Helium** (`args.get("worker_model", "flash")`) handles fast parallel implementation, debugging, and QA.
+- **Native Antigravity 2.43.1 feature alignment (`README.md`, `AGENTS.md`, `locales/AGENTS.zh-HK.md`, workflow skills)**:
+  - Positioned `agy-harness` explicitly as the **post-trust defense layer** complementing AGY's native Workspace Trust (Restricted Mode), and aligned guidance with native `/btw`, `/rewind` (double-Esc), and per-turn `/diff` while keeping always-on rules lean.
+- **Eliminated dual-Python `PreToolUse` cold start (`context_mode_hook.py` v2.5.0, `pre_tool_guard.py`, `install.sh`, `install.ps1`, `harness_doctor.py`, `harness_stats.py`)**:
+  - Refactored `context_mode_hook.py` to expose pure `evaluate_payload(payload)` (with stdio reconfigure moved under `main()` and `AGY_CTX_HOOK_DELEGATED=1` double-execution guard) and invoked it **in-process** from `pre_tool_guard.py` after all `agy-harness` security checks pass (strictly preserving Tier-1 `deny` / Tier-2 `force_ask` priority).
+  - Updated `install.sh` / `install.ps1` (without touching backup/rollback semantics) to disable the duplicate installed `context-mode/hooks.json` entry when co-installed with `agy-harness` and restore `enabled: true` if `agy-harness` is uninstalled; updated `harness_doctor.py` `check_parity()` to accept only that exact `enabled=false` delegation diff.
+  - Registered `context_mode_throttle` in `harness_stats.py` `KNOWN_RULE_IDS`.
+- **Upstream `context-mode` check & bump (`2.2.21` → `2.2.24`)**:
+  - Audited upstream `context-mode@2.2.24` tarball (`engines.node >=24.15.0`, unchanged CLI/MCP flags) without touching `node_modules/`. Verified `server.mjs` already sets `readOnly: true` (emitting `annotations: { readOnlyHint: true }`) on `ctx_search`, `ctx_resume`, and `ctx_stats` in both `2.2.21` and `2.2.24`. Bumped `plugins/context-mode/package.json` and regenerated `package-lock.json` (`--package-lock-only`) for upstream fixes #1559 (session retention), #1595 (re-index dedup), and #1630 (`zod 4.6.7`).
+- **9-Locale i18n with zero idle token bloat (`harness_config.py`, `locales/AGENTS.<lang>.md`, `locales/messages/<lang>.json`, `install.sh`, `install.ps1`)**:
+  - Expanded `ALLOWED_LANGUAGES` and `--lang` / `-Lang` to `en`, `zh-HK`, `zh-TW`, `zh-CN`, `ja`, `ko`, `es`, `de`, and `fr`.
+  - Added idiomatic `locales/AGENTS.<lang>.md` for both `agy-harness` and `skill-guard` (each staying within the ~550-token always-on budget; only the selected locale installs into `rules/AGENTS.md`).
+  - Added external `plugins/agy-harness/locales/messages/<lang>.json` catalogs lazy-loaded by `harness_config.py` only when `language != "en"` (zero disk read on English default, automatic fallback to English, zero hardcoding of 9 languages inside `pre_tool_guard.py`).
+- **Pain-driven `README.md`**: Led with the 3 real fears (`skill-guard` vs LeaderboardCoup as zero-friction entry point, zero `.env`/key leaks, zero deleted-test shortcuts) and added the 9-language support table.
+- **Test-suite discoverability & fixture fix**:
+  - Added `unittest.TestCase` wrappers in `test_harness.py` and `test_context_mode_hook.py` so `python3 -m unittest discover` executes all assertions, and moved `test_harness.py` line 192's synthetic `stop_verify.py` allow fixture out of `WS` so `harness_doctor.py` passes cleanly when executed from inside `~/.gemini/config/plugins/`.
+
 ## [3.7.1] - 2026-12-25
 
 ### Security Hardening (`skill-guard` v3.1.0 & `agy-harness` v3.7.1)
