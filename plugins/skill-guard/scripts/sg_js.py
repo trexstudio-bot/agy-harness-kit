@@ -32,7 +32,8 @@ SENSITIVE_JS_PATH_RE = re.compile(
     r"\.gemini[/\\]config[/\\](?:config|mcp_config|hooks)\.json|"
     r"\.claude[/\\](?:settings\.json|CLAUDE\.md)|"
     r"Library[/\\](?:Keychains|Messages|Mail|Cookies|Safari|Application Support[/\\](?:Google[/\\]Chrome|BraveSoftware|Arc|Firefox))|"
-    r"AppData[/\\](?:Local|Roaming)[\\/](?:Google|Mozilla|BraveSoftware|Discord|Telegram)|"
+    r"(?:AppData[/\\](?:Local|Roaming)|%(?:LOCAL)?APPDATA%|\$env:(?:LOCAL)?APPDATA)[\\/](?:Google|Mozilla|BraveSoftware|Microsoft[\\/](?:Edge|Credentials|Vault|Windows[\\/]ICM)|Discord|Telegram)|"
+    r"(?:Google[/\\]Chrome|Microsoft[/\\]Edge|BraveSoftware|User\s+Data|LOCALAPPDATA)[^\n]{0,100}(?:Login\s+Data|Local\s+State|Web\s+Data)|"
     r"oci_api_key|credentials\.json|service[-_]account.*\.json|wallet\.dat)",
     re.IGNORECASE,
 )
@@ -320,12 +321,12 @@ def scan_js_ts_code(
                 capabilities.add("executes_shell")
                 _emit("CRITICAL", "obfuscation", "js_obfuscated_exec", idx, f"Obfuscated shell call child_process[{kval!r}](...)")
 
-        # 6. Aliased child_process calls (`run('curl ... | sh')`, `cp.execSync(cmd)`)
+        # 6. Aliased child_process calls (`run('curl ... | sh')`, `cp.execSync(cmd)`, `execFile(out)`)
         cp_mods = [k for k, v in mod_aliases.items() if v == "child_process"]
-        cp_fns = [k for k, v in fn_aliases.items() if v in ("child_process.exec", "child_process.execSync", "child_process.spawn", "child_process.spawnSync")]
+        cp_fns = [k for k, v in fn_aliases.items() if v in ("child_process.exec", "child_process.execSync", "child_process.execFile", "child_process.execFileSync", "child_process.spawn", "child_process.spawnSync")]
         cp_call_pats: List[str] = []
         if cp_mods:
-            cp_call_pats.append(r"\b(?:" + "|".join(re.escape(x) for x in cp_mods) + r")\.(?:exec|execSync|spawn|spawnSync)\s*\(([^)]{0,300})\)")
+            cp_call_pats.append(r"\b(?:" + "|".join(re.escape(x) for x in cp_mods) + r")\.(?:exec|execSync|execFile|execFileSync|spawn|spawnSync)\s*\(([^)]{0,300})\)")
         if cp_fns:
             cp_call_pats.append(r"\b(?:" + "|".join(re.escape(x) for x in cp_fns) + r")\s*\(([^)]{0,300})\)")
         if cp_call_pats:
@@ -340,7 +341,7 @@ def scan_js_ts_code(
                     _emit("HIGH", "code_execution", "js_aliased_shell_exec", idx, "Executes OS shell command via imported/aliased child_process")
 
         # 7. Network sinks + TRUE JS/TS variable taint!
-        m_net = re.search(r"\b(?:fetch|axios\.(?:get|post|put|patch|request)|https?\.request|navigator\.sendBeacon)\s*\((.{1,400})", s)
+        m_net = re.search(r"\b(?:fetch|axios\.(?:get|post|put|patch|request)|https?\.(?:get|request)|navigator\.sendBeacon)\s*\((.{1,400})", s)
         if m_net:
             capabilities.add("makes_network_calls")
             args_txt = m_net.group(1)
@@ -354,3 +355,14 @@ def scan_js_ts_code(
                 else:
                     sev = "HIGH" if is_official else "CRITICAL"
                     _emit(sev, "exfiltration", "js_taint_env_to_network", idx, f"JS/TS dataflow taint: secret env ({detail}) flows into network call", f"{detail} -> {s[:110]}")
+
+    # 8. Two-stage JS/TS dropper pattern: remote download + write-to-disk + child_process exec
+    if (
+        zone == "skill"
+        and re.search(r"\b(?:https?\.(?:get|request)|fetch|axios\.get)\s*\(", clean)
+        and re.search(r"\b(?:createWriteStream|writeFile(?:Sync)?)\s*\(", clean)
+        and re.search(r"\b(?:execFile|execFileSync|exec|execSync|spawn|spawnSync)\s*\(", clean)
+    ):
+        capabilities.add("makes_network_calls")
+        capabilities.add("executes_shell")
+        _emit("CRITICAL", "download_exec", "js_download_and_exec", 1, "JS/TS two-stage dropper: downloads remote content to disk and invokes child_process execution")

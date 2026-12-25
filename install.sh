@@ -7,7 +7,7 @@
 #   ./install.sh --plugins agy-harness,skill-guard    # Install selected plugins
 #   ./install.sh --lang zh-HK                         # Install with Cantonese rule pack
 #   ./install.sh --upgrade                            # Backup existing plugins & upgrade
-#   ./install.sh --upgrade --version v3.7.0           # Upgrade to a pinned git tag
+#   ./install.sh --upgrade --version v3.7.1           # Upgrade to a pinned git tag
 #   ./install.sh --rollback                           # Restore latest pre-upgrade backup
 #   ./install.sh --uninstall [--purge-config]         # Cleanly remove kit plugins
 #   ./install.sh --dry-run                            # Preview actions without writing

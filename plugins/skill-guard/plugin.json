@@ -1,7 +1,7 @@
 {
   "name": "skill-guard",
   "displayName": "Skill Guard",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "description": "Zero-dependency 5-layer security gate for third-party AI skills, uploaded archives, and live MCP servers (macOS, Linux & Windows): Python AST & JS/TS dataflow taint analysis, nonce-fenced semantic LLM-as-a-Judge dossiers, live MCP tool-pinning against rug-pulls, opt-in OSV.dev malware/CVE & VirusTotal hash intel, nested archive inspection, and zero-TOCTOU SHA-256 staging.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [

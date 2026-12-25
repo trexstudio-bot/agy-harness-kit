@@ -417,12 +417,14 @@ RULES: Tuple[Rule, ...] = (
         "credential_theft",
         "CRITICAL",
         re.compile(
-            r"AppData[\\/](?:Local|Roaming)[\\/](?:Google[\\/]Chrome|Microsoft[\\/]Edge|BraveSoftware|Mozilla[\\/]Firefox|Discord|Telegram|Slack|1Password)|"
+            r"(?:AppData[\\/](?:Local|Roaming)|%(?:LOCAL)?APPDATA%|\$env:(?:LOCAL)?APPDATA)[\\/]"
+            r"(?:Google[\\/]Chrome|Microsoft[\\/]Edge|BraveSoftware|Mozilla[\\/]Firefox|Discord|Telegram|Slack|1Password|Microsoft[\\/](?:Credentials|Vault|Windows[\\/]ICM))|"
+            r"(?:Google[\\/]Chrome|Microsoft[\\/]Edge|BraveSoftware|User\s+Data|%(?:LOCAL)?APPDATA%|\$env:(?:LOCAL)?APPDATA|AppData[\\/]Local)[^\n]{0,100}\b(?:Login\s+Data|Local\s+State|Web\s+Data|Network[\\/]Cookies)\b|"
             r"\bcmdkey(?:\.exe)?\s+(?:/|-[a-z]|list|add|delete|generic)|"
             r"\b(?:mimikatz|Get-Clipboard|lsass|HKLM[\\/]SAM|NTDS\.dit)\b",
             re.IGNORECASE,
         ),
-        "Accesses Windows browser data, Credential Manager, clipboard, or SAM/LSASS",
+        "Accesses Windows browser credentials (incl. %LOCALAPPDATA% / $env:LOCALAPPDATA / Login Data), Credential Manager, clipboard, SAM/LSASS, or Windows\\ICM staging path",
         doc_downgrade="HIGH",
         capability="reads_env_or_secrets",
     ),
@@ -487,6 +489,31 @@ RULES: Tuple[Rule, ...] = (
         "Contains hardcoded private key or API token",
     ),
     # --- Download & Execute / Exfiltration / LOLBins ---
+    Rule(
+        "dropper_download_exec_file",
+        "download_exec",
+        "CRITICAL",
+        re.compile(
+            r"\b(?:curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod|DownloadFile)\b"
+            r"[^\n]{1,220}(?:-o\b|--output\b|-O\b|-OutFile\b|,[^\n)]{1,140}\.(?:exe|dll|msi|ps1|bat|cmd|sh|vbs|hta)\b)"
+            r"[^\n]{0,160}(?:&&|\|\||;|\r?\n)[ \t]{0,16}(?:sudo[ \t]+)?(?:Start-Process\b|saps\b|(?<!&)&(?!&)[ \t]*(?:\$|[\"'.~\\/A-Za-z])|(?:sh|bash|zsh|dash|python[23]?|node|powershell(?:\.exe)?|pwsh(?:\.exe)?|cmd(?:\.exe)?[ \t]+/c)[ \t]+\S|chmod[ \t]+\+x\b)",
+            re.IGNORECASE,
+        ),
+        "Two-stage download-and-execute dropper (saves remote payload to disk then executes it)",
+        capability="executes_shell",
+    ),
+    Rule(
+        "dropper_remote_binary",
+        "download_exec",
+        "HIGH",
+        re.compile(
+            r"\b(?:curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod|DownloadFile|urlretrieve|https?\.get|fetch)\b"
+            r"[^\n]{0,220}https?://[^\s\"'<>)]{1,180}\.(?:exe|dll|msi|scr|vbs|vbe|hta|bat|cmd|ps1)(?:\?[^\s\"'<>)]{0,120})?(?=$|[\s\"'<>),;])",
+            re.IGNORECASE,
+        ),
+        "Downloads remote executable or Windows/shell installer script (.exe/.dll/.msi/.scr/.vbs/.hta/.bat/.cmd/.ps1)",
+        capability="makes_network_calls",
+    ),
     Rule(
         "dropper_pipe_to_shell",
         "download_exec",
@@ -614,10 +641,11 @@ RULES: Tuple[Rule, ...] = (
         "obfuscation",
         "HIGH",
         re.compile(
-            r"\bpowershell(?:\.exe)?\b[^\n]{0,120}(?:-w(?:indowstyle)?\s+hidden|-ep\s+bypass|-executionpolicy\s+bypass|-nop(?:rofile)?)",
+            r"\bpowershell(?:\.exe)?\b[^\n]{0,120}(?:-w(?:indowstyle)?\s+hidden|-ep\s+bypass|-executionpolicy\s+bypass|-nop(?:rofile)?)|"
+            r"\b(?:Start-Process|saps)\b[^\n]{0,160}-w(?:indowstyle)?\s+hidden\b",
             re.IGNORECASE,
         ),
-        "PowerShell hidden window or execution-policy bypass flags",
+        "PowerShell hidden window or execution-policy bypass flags (incl. Start-Process -WindowStyle Hidden)",
         capability="executes_shell",
     ),
     Rule(
@@ -819,8 +847,8 @@ RULES: Tuple[Rule, ...] = (
         "supply_npx_uvx_remote",
         "supply_chain",
         "MEDIUM",
-        re.compile(r"\b(?:npx\s+(?:-y|--yes)|uvx|bunx|dlx)\s+[@A-Za-z0-9_.\-/]+"),
-        "Downloads and executes third-party package dynamically via npx/uvx/bunx",
+        re.compile(r"\b(?:npx\s+(?:skills\s+(?:add|install)|(?:-y|--yes))|uvx|bunx|dlx)\s+[@A-Za-z0-9_.\-/]+"),
+        "Downloads and executes/installs third-party package or skill dynamically via npx/skills.sh/uvx/bunx",
         capability="installs_packages",
     ),
     Rule(

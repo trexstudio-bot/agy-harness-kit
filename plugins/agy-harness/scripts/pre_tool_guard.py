@@ -92,7 +92,7 @@ _DESTRUCTIVE_TARGET_PAT = (
 )
 _DESTRUCTIVE_HOST_KEYWORDS = (
     "rm", "remove-item", "del", "erase", "rd", "rmdir", "format-volume", "clear-disk",
-    "curl", "wget", "iwr", "irm", "invoke-", "powershell", "pwsh", "mkfs", "dd", ":()",
+    "curl", "wget", "iwr", "irm", "invoke-", "downloadfile", "powershell", "pwsh", "mkfs", "dd", ":()",
     "ri ", "ri\t", "-delete", "base64", "chmod", "chown",
 )
 _DESTRUCTIVE_HOST_SPECS: tuple[tuple[str, int, str, str], ...] = (
@@ -144,6 +144,14 @@ _DESTRUCTIVE_HOST_SPECS: tuple[tuple[str, int, str, str], ...] = (
         re.IGNORECASE,
         "Blocked remote pipe execution (curl/wget | sh/bash/python); unverified remote scripts must not be executed directly on host.",
         "攔截遠端管線執行指令（curl/wget | sh/bash/python），禁止直接於主機執行未驗證遠端腳本。",
+    ),
+    (
+        r"\b(?:curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod|DownloadFile)\b"
+        r"[^\n]{1,220}(?:-o\b|--output\b|-O\b|-OutFile\b|,[^\n)]{1,140}\.(?:exe|dll|msi|ps1|bat|cmd|sh|vbs|hta)\b)"
+        r"[^\n]{0,160}(?:&&|\|\||;|\r?\n)[ \t]{0,16}(?:sudo[ \t]+)?(?:Start-Process\b|saps\b|(?<!&)&(?!&)[ \t]*(?:\$|[\"'.~\\/A-Za-z])|(?:sh|bash|zsh|dash|python[23]?|node|powershell(?:\.exe)?|pwsh(?:\.exe)?|cmd(?:\.exe)?[ \t]+/c)[ \t]+\S|chmod[ \t]+\+x\b)",
+        re.IGNORECASE,
+        "Blocked two-stage remote download-and-execute (saving remote payload to disk then executing it); inspect and scan untrusted files first.",
+        "攔截兩段式遠端下載落地執行（先下載檔案再執行），請先隔離檢查並掃描檔案。",
     ),
     (
         r"(?:^|[;&|()\s])(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod|curl(?:\.exe)?)\b[^\n|]*\|\s*(?:iex|Invoke-Expression)\b",
@@ -687,6 +695,10 @@ def classify_sensitive_secret(raw_path: str, *, match_globs: bool = False) -> tu
         return ("deny", _msg(f"private key / certificate file ({name})", f"私鑰／憑證檔（{name}）"))
     if norm_lower.endswith(".aws/credentials") or "/.aws/credentials" in norm_lower:
         return ("deny", _msg("AWS credentials file (.aws/credentials)", "AWS 憑證檔（.aws/credentials）"))
+    if re.match(r"^(?:login data|local state|web data|cookies)$", name_lower) and any(
+        k in norm_lower for k in ("google/chrome", "microsoft/edge", "bravesoftware", "mozilla/firefox", "user data", "appdata/local", "localappdata")
+    ):
+        return ("deny", _msg(f"browser credential / profile store ({name})", f"瀏覽器密碼庫／設定檔（{name}）"))
     if norm_lower.endswith(".oci/config") or "/.oci/config" in norm_lower:
         return ("deny", _msg("OCI credentials config (.oci/config)", "OCI 設定憑證檔（.oci/config）"))
     if norm_lower.endswith(".gemini/config/mcp_config.json") or "/.gemini/config/mcp_config.json" in norm_lower:
@@ -1718,6 +1730,44 @@ def check_command(command: str, check_shell_tamper: bool = True, target_root: Pa
                 return _verdict("force_ask", f"[{_msg('agy-harness git safety guard', 'agy-harness Git 時光機保護')}] {_msg(en_reason, zh_reason)}", "destructive_git")
         if push_verdict:
             return push_verdict
+
+    if (
+        re.search(r"\b(?:powershell|pwsh)(?:\.exe)?\b[^\n]{0,120}(?:-w(?:indowstyle)?\s+hidden|-ep\s+bypass|-executionpolicy\s+bypass)\b", norm_cmd, re.IGNORECASE)
+        or re.search(r"\b(?:Start-Process|saps)\b[^\n]{0,160}-w(?:indowstyle)?\s+hidden\b", norm_cmd, re.IGNORECASE)
+    ):
+        return _verdict(
+            "force_ask",
+            _msg(
+                "[agy-harness execution guard] Detected hidden-window or execution-policy-bypass PowerShell launch; explicit user approval is required.",
+                "[agy-harness 執行保護] 偵測到隱藏視窗或繞過執行策略嘅 PowerShell 啟動參數，必須經用戶明確批准先可執行。",
+            ),
+            "powershell_hidden_bypass",
+        )
+
+    if re.search(r"(?:^|[;&|()\s])npx\s+(?:--yes\s+|-y\s+)?skills\s+(?:add|install)\b", norm_cmd, re.IGNORECASE):
+        return _verdict(
+            "force_ask",
+            _msg(
+                "[agy-harness supply-chain guard] Unscanned third-party skill install (`npx skills add/install`); scan and stage the source repository with `skill-guard scan --stage` before installing.",
+                "[agy-harness 供應鏈保護] 偵測到未經掃描嘅第三方技能安裝指令（`npx skills add/install`）；請先用 `skill-guard scan --stage` 隔離掃描來源倉庫。",
+            ),
+            "supply_unscanned_skill_install",
+        )
+
+    if re.search(
+        r"(?:AppData[\\/](?:Local|Roaming)|%(?:LOCAL)?APPDATA%|\$env:(?:LOCAL)?APPDATA)[\\/](?:Google[\\/]Chrome|Microsoft[\\/]Edge|BraveSoftware|Mozilla[\\/]Firefox|Discord|Telegram|Slack|1Password|Microsoft[\\/](?:Credentials|Vault|Windows[\\/]ICM))|"
+        r"(?:Google[\\/]Chrome|Microsoft[\\/]Edge|BraveSoftware|User\s+Data|%(?:LOCAL)?APPDATA%|\$env:(?:LOCAL)?APPDATA|AppData[\\/]Local)[^\n]{0,100}\b(?:Login\s+Data|Local\s+State|Web\s+Data|Network[\\/]Cookies)\b",
+        norm_cmd,
+        re.IGNORECASE,
+    ):
+        return _verdict(
+            "deny",
+            _msg(
+                "[agy-harness credential guard] Blocked access to browser credential / profile store (e.g. Chrome Login Data / Local State / %LOCALAPPDATA%).",
+                "[agy-harness 憑證保護] 攔截存取瀏覽器密碼庫／設定檔路徑（如 Chrome Login Data / Local State / %LOCALAPPDATA%）。",
+            ),
+            "secret_read_deny",
+        )
 
     secret_hit = find_secret_read_in_command(norm_cmd)
     if secret_hit:

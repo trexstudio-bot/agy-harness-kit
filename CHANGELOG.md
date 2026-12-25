@@ -3,6 +3,17 @@
 All notable changes to **AGY Harness Kit** are documented in this file.
 This project adheres to [Semantic Versioning](https://semver.org/).
 
+## [3.7.1] - 2026-12-25
+
+### Security Hardening (`skill-guard` v3.1.0 & `agy-harness` v3.7.1)
+Defends against the December 2026 **LeaderboardCoup** (`skills.sh` / `dxgibudget.exe`) supply-chain attack chain:
+- **Two-stage download-and-execute dropper guards (`sg_rules.py`, `sg_js.py`, `pre_tool_guard.py`)**: Detects saving a remote payload (`curl`/`wget`/`iwr`/`irm`/`Invoke-WebRequest`/`DownloadFile`/`https.get` + `createWriteStream`) and executing it in a second step (`&&`/`;`/newline + `Start-Process`/`&`/`sh`/`bash`/`python`/`node`/`powershell`/`cmd /c`/`execFile`).
+- **Remote executable download rule (`dropper_remote_binary`)**: Flags downloads of `.exe`, `.dll`, `.msi`, `.scr`, `.vbs`, `.hta`, `.bat`, `.cmd`, and `.ps1` from external URLs without doc-downgrade hiding.
+- **Windows environment-variable browser credential & staging paths**: Expanded `cred_windows_personal`, `sg_js.py`, and `pre_tool_guard.py` to match `%LOCALAPPDATA%` / `$env:LOCALAPPDATA` / `%APPDATA%` / `$env:APPDATA` paired with `Google\Chrome`, `Microsoft\Edge`, `BraveSoftware`, `Mozilla\Firefox`, `Login Data`, `Local State`, `Web Data`, `Network\Cookies`, and `Microsoft\Windows\ICM`.
+- **Standalone hidden PowerShell launch**: Flagged `Start-Process -WindowStyle Hidden` / `powershell -WindowStyle Hidden -ExecutionPolicy Bypass` (`rce_powershell_evasion` / `powershell_hidden_bypass`).
+- **Unscanned `npx skills add/install` guardrail**: Added `supply_unscanned_skill_install` (`force_ask`) in `pre_tool_guard.py` and widened `supply_npx_uvx_remote` in `sg_rules.py` to prompt users to scan and stage via `skill-guard scan --stage` first.
+- **JS/TS `execFile` / `execFileSync` & `https.get` coverage (`sg_js.py`)**: Closed blind spots on aliased/imported `execFile` and `https.get` download-to-disk chains.
+
 ## [3.7.0] - 2026-12-25
 
 ### Added (Zero Idle Tokens)

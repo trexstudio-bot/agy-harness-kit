@@ -55,7 +55,7 @@ def build_plugin_zip(plugin_dir: Path, out_zip: Path) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Package AGY Harness Kit plugins into deterministic release zips.")
-    parser.add_argument("--version", default="3.7.0", help="Release version tag without leading 'v' (e.g. 3.7.0).")
+    parser.add_argument("--version", default="3.7.1", help="Release version tag without leading 'v' (e.g. 3.7.1).")
     parser.add_argument(
         "--repo-url",
         default="https://github.com/OWNER/agy-harness-kit",

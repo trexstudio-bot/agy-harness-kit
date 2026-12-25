@@ -6,7 +6,7 @@
   </picture>
 
   <p>
-    <a href="https://github.com/trexstudio-bot/agy-harness-kit/releases/tag/v3.7.0"><img src="https://img.shields.io/badge/release-v3.7.0-0284C7?style=flat-square" alt="Release v3.7.0"></a>
+    <a href="https://github.com/trexstudio-bot/agy-harness-kit/releases/tag/v3.7.1"><img src="https://img.shields.io/badge/release-v3.7.1-0284C7?style=flat-square" alt="Release v3.7.1"></a>
     <a href="https://github.com/trexstudio-bot/agy-harness-kit/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/trexstudio-bot/agy-harness-kit/ci.yml?branch=main&label=CI&style=flat-square" alt="CI Status"></a>
     <img src="https://img.shields.io/badge/python-3.9%2B%20stdlib%20only-059669?style=flat-square" alt="Python 3.9+ stdlib only">
     <img src="https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows-475569?style=flat-square" alt="Cross-platform">
@@ -84,11 +84,11 @@ flowchart LR
     <tr>
       <th width="33%" align="center">
         <img src="./plugins/agy-harness/assets/logo.svg" width="48" height="48" alt="AGY Agent Harness"><br>
-        <strong><code>agy-harness</code></strong> <code>v3.7.0</code>
+        <strong><code>agy-harness</code></strong> <code>v3.7.1</code>
       </th>
       <th width="33%" align="center">
         <img src="./plugins/skill-guard/assets/logo.svg" width="48" height="48" alt="Skill Guard"><br>
-        <strong><code>skill-guard</code></strong> <code>v3.0.0</code>
+        <strong><code>skill-guard</code></strong> <code>v3.1.0</code>
       </th>
       <th width="33%" align="center">
         <img src="./plugins/context-mode/assets/logo.svg" width="48" height="48" alt="Context Mode"><br>
@@ -191,7 +191,7 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 -Upgrade
 ./install.sh --lang zh-HK
 
 # Upgrade to a pinned release tag
-./install.sh --upgrade --version v3.7.0
+./install.sh --upgrade --version v3.7.1
 
 # Roll back to latest pre-upgrade backup / uninstall cleanly (preserves user config by default)
 ./install.sh --rollback
@@ -286,13 +286,13 @@ python3 plugins/skill-guard/tests/test_skill_guard.py
 python3 plugins/agy-harness/scripts/harness_audit.py --workspace .
 
 # Build deterministic .zip bundles, SHA256SUMS, and marketplace.json under dist/
-python3 scripts/package_release.py --version 3.7.0 --repo-url https://github.com/trexstudio-bot/agy-harness-kit
+python3 scripts/package_release.py --version 3.7.1 --repo-url https://github.com/trexstudio-bot/agy-harness-kit
 
 # Validate each plugin & release archive strictly with Antigravity CLI
 agy plugin validate plugins/agy-harness --strict
 agy plugin validate plugins/skill-guard --strict
 agy plugin validate plugins/context-mode --strict
-agy plugin validate dist/agy-harness-3.7.0.zip --strict
+agy plugin validate dist/agy-harness-3.7.1.zip --strict
 ```
 
 </details>

@@ -1,4 +1,4 @@
-# Skill Guard (v3.0.0)
+# Skill Guard (v3.1.0)
 
 Zero-dependency (Python 3.9+ stdlib) 5-layer security gate for third-party AI skills, uploaded archives (`.zip`, `.tar.gz`, `.whl`, `.skill`, nested archives), and live MCP servers across macOS, Linux, and Windows.
 

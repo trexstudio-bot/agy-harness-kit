@@ -60,6 +60,8 @@ KNOWN_RULE_IDS: tuple[str, ...] = (
     "code_safety_js",
     "code_safety_py",
     "indirect_prompt_injection",
+    "powershell_hidden_bypass",
+    "supply_unscanned_skill_install",
     "hook_internal_error",
     "stop_json_syntax",
     "stop_hook_syntax",
