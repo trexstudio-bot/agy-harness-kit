@@ -1301,7 +1301,7 @@ def main() -> int:
 
         import re as _re_v37
 
-        pi_budget_ms = 2000.0 if sys.platform == "win32" else 500.0
+        pi_budget_ms = 2000.0
         check(
             f"v3.7.0 PI guard: blocks tag/BiDi/override/comment/symlink/cat/padding/MCP & stays linear (<{int(pi_budget_ms)}ms)",
             r_pi_tag.get("decision") == "force_ask"

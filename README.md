@@ -93,13 +93,13 @@ Every turn flows through a **5-stage deterministic pipeline** (top), while third
 
 ### Step-by-Step Lifecycle Breakdown
 
-| Stage | Hook / Entrypoint | What Happens | Typical Cost |
+| Stage | Hook / Entrypoint | What Happens | Cost |
 | :---: | :--- | :--- | :---: |
-| **1** | **`SessionStart`**<br><code>session_context.py</code> | Hydrates lean L2 workspace state (`git`, `features.json`, `task_plan.md`, `progress.md`), pins a worktree-scoped `base_sha`, and surfaces a one-line alert if any hook crashed in the previous session. | `~32 ms` |
-| **2** | **`PreInvocation`**<br><code>session_context.py</code> | Fast-exits `{}` on mid-turn tool loops (`invocationNum > 0`). On `invocationNum == 0`, meters real transcript tokens (`160K` warn / `240K` critical on 1M-window models: `neon`, `helium`, `carbon`, `hydrogen`) and resets cleanly on `/compact`. | `~26 ms` |
-| **3** | **`PreToolUse`**<br><code>pre_tool_guard.py</code><br>(in-process <code>context_mode_hook</code>) | Runs **one Python process** when both plugins are installed (`install.sh`/`install.ps1` disables the duplicate `context-mode` hook while keeping standalone mode intact). Enforces Tier-1 `DENY`, Tier-2 `FORCE_ASK`, untrusted-repo indirect PI, and auto-bounds noisy commands (`git log`, `docker logs`, `tree`). | `~36 ms` |
-| **4** | **`Tool / MCP Run`**<br><code>launcher.mjs</code> | Runs `context-mode` inside a scrubbed subprocess (`*KEY*`, `*SECRET*`, `*TOKEN*`, `AWS_*`, `OCI_*`, `GITHUB_TOKEN` stripped) so bulky logs/docs are indexed in SQLite FTS5 instead of flooding L1 context. | `94% cut` |
-| **5** | **`PostToolUse → Stop`**<br><code>stop_verify.py</code> | Marks only the active worktree dirty, validates modified harness JSON/Python immediately, then on `Stop` runs AST duplicate/syntax checks, anti-reward-hacking diff audits (deleted tests, new `@ts-ignore` / `pytest.mark.skip`), and Trust-Gate typechecks (`tsc`, `pyright`, `cargo check`, `go vet`). | `~32 ms` |
+| **1** | **`SessionStart`**<br><code>session_context.py</code> | Hydrates lean L2 workspace state (`git`, `features.json`, `task_plan.md`, `progress.md`), pins a worktree-scoped `base_sha`, and surfaces a one-line alert if any hook crashed in the previous session. | `~32ms` |
+| **2** | **`PreInvocation`**<br><code>session_context.py</code> | Fast-exits `{}` on mid-turn tool loops (`invocationNum > 0`). On `invocationNum == 0`, meters real transcript tokens (`160K` warn / `240K` critical on 1M-window models: `neon`, `helium`, `carbon`, `hydrogen`) and resets cleanly on `/compact`. | `~26ms` |
+| **3** | **`PreToolUse`**<br><code>pre_tool_guard.py</code><br>(in-process <code>context_mode_hook</code>) | Runs **one Python process** when both plugins are installed (`install.sh`/`install.ps1` disables the duplicate `context-mode` hook while keeping standalone mode intact). Enforces Tier-1 `DENY`, Tier-2 `FORCE_ASK`, untrusted-repo indirect PI, and auto-bounds noisy commands (`git log`, `docker logs`, `tree`). | `~39ms` |
+| **4** | **`Tool / MCP Run`**<br><code>launcher.mjs</code> | Runs `context-mode` inside a scrubbed subprocess (`*KEY*`, `*SECRET*`, `*TOKEN*`, `AWS_*`, `OCI_*`, `GITHUB_TOKEN` stripped) so bulky logs/docs are indexed in SQLite FTS5 instead of flooding L1 context. | `-94%` |
+| **5** | **`PostToolUse → Stop`**<br><code>stop_verify.py</code> | Marks only the active worktree dirty, validates modified harness JSON/Python immediately, then on `Stop` runs AST duplicate/syntax checks, anti-reward-hacking diff audits (deleted tests, new `@ts-ignore` / `pytest.mark.skip`), and Trust-Gate typechecks (`tsc`, `pyright`, `cargo check`, `go vet`). | `~32ms` |
 
 <details>
 <summary><strong>Text / Mermaid view of the lifecycle (accessible fallback)</strong></summary>
