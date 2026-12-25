@@ -1,15 +1,12 @@
 <div align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./assets/hero-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="./assets/hero-light.svg">
-    <img alt="AGY Harness Kit — Antigravity용 결정적 안전 가드레일, 5계층 Skill/MCP 보안, 컨텍스트 제어" src="./assets/hero-dark.svg" width="100%">
-  </picture>
+  <img alt="AGY Harness Kit — Antigravity용 결정적 안전 가드레일, 5계층 Skill/MCP 보안, 컨텍스트 제어" src="./assets/hero.png" width="100%">
 
   <p>
     <a href="https://github.com/trexstudio-bot/agy-harness-kit/releases/tag/v3.8.0"><img src="https://img.shields.io/badge/release-v3.8.0-0284C7?style=flat-square" alt="Release v3.8.0"></a>
-    <a href="https://github.com/trexstudio-bot/agy-harness-kit/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/trexstudio-bot/agy-harness-kit/ci.yml?branch=main&label=CI&style=flat-square" alt="CI Status"></a>
+    <a href="https://github.com/trexstudio-bot/agy-harness-kit/actions/workflows/ci.yml"><img src="https://github.com/trexstudio-bot/agy-harness-kit/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI Status"></a>
     <img src="https://img.shields.io/badge/python-3.9%2B%20stdlib%20only-059669?style=flat-square" alt="Python 3.9+ stdlib only">
     <img src="https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows-475569?style=flat-square" alt="Cross-platform">
+    <img src="https://img.shields.io/badge/locales-9%20languages-0EA5E9?style=flat-square" alt="9 Languages">
     <a href="../LICENSE"><img src="https://img.shields.io/badge/license-MIT-7C3AED?style=flat-square" alt="MIT License"></a>
   </p>
 
@@ -48,6 +45,14 @@
 | **3. 테스트 삭제나 `@ts-ignore`로 가짜 통과 만들기** | `Stop` 게이트가 삭제된 테스트, 신규 `@ts-ignore` / `pytest.mark.skip`, 구문·AST 중복을 탐지하고 `tsc` / `pyright` / `cargo check` / `go vet` 실행 | **`agy-harness`** |
 | **4. 컨텍스트 저하 및 무제한 `git log` / `rg` / >64 KB 덤프** | 단일 프로세스 자동 제한(`git log -n 30 --oneline`) + 환경 변수 정리된 FTS5 MCP 샌드박스(약 94% 절감) + 1M 창 계측(`neon`, `helium`, `carbon`, `hydrogen`) | **`context-mode`** *(`agy-harness`와 단일 프로세스 실행)* |
 
+### 이 저장소가 처음이신가요? 10초 만에 시작 경로 고르기
+
+| 목적 | 추천 경로 | 명령어 / 링크 |
+| :--- | :--- | :--- |
+| **외부 Skill 설치 전 스캔만 먼저 사용** | **`skill-guard`** 단독 설치 (5계층 스캔) | `./install.sh --plugins skill-guard --lang ko` |
+| **일상 보안·검증·토큰 절약을 한 번에 적용** | **3개 플러그인 전체** (단일 프로세스 `PreToolUse`) | `./install.sh --lang ko` |
+| **먼저 구조와 위협 모델을 살펴보고 싶음** | 아래 워크플로우와 보안 문서 확인 | [SECURITY.md](../SECURITY.md) · [CHANGELOG.md](../CHANGELOG.md) |
+
 ---
 
 <a id="workflow"></a>
@@ -56,11 +61,7 @@
 모든 턴은 **5단계 결정적 파이프라인**을 거치며, 공급망 검사와 전문 스킬은 필요할 때만 로드됩니다.
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./assets/workflow-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="./assets/workflow-light.svg">
-    <img alt="AGY Harness Kit 5단계 라이프사이클 워크플로우" src="./assets/workflow-dark.svg" width="100%">
-  </picture>
+  <img alt="AGY Harness Kit 5단계 라이프사이클 워크플로우" src="./assets/workflow.png" width="100%">
 </p>
 
 | 단계 | 훅 / 진입점 | 동작 | 평균 시간 |
@@ -80,15 +81,15 @@
   <thead>
     <tr>
       <th width="33%" align="center">
-        <img src="../plugins/agy-harness/assets/logo.svg" width="48" height="48" alt="AGY Agent Harness"><br>
+        <img src="./assets/logo-agy-harness.png" width="48" height="48" alt="AGY Agent Harness"><br>
         <strong><code>agy-harness</code></strong> <code>v3.8.0</code>
       </th>
       <th width="33%" align="center">
-        <img src="../plugins/skill-guard/assets/logo.svg" width="48" height="48" alt="Skill Guard"><br>
+        <img src="./assets/logo-skill-guard.png" width="48" height="48" alt="Skill Guard"><br>
         <strong><code>skill-guard</code></strong> <code>v3.1.0</code>
       </th>
       <th width="33%" align="center">
-        <img src="../plugins/context-mode/assets/logo.svg" width="48" height="48" alt="Context Mode"><br>
+        <img src="./assets/logo-context-mode.png" width="48" height="48" alt="Context Mode"><br>
         <strong><code>context-mode</code></strong> <code>v2.5.0</code>
       </th>
     </tr>

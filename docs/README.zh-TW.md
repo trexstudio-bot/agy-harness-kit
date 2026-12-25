@@ -1,15 +1,12 @@
 <div align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./assets/hero-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="./assets/hero-light.svg">
-    <img alt="AGY Harness Kit — Antigravity 確定性安全護欄、5 層 Skill/MCP 安全掃描與 Context 節流套件" src="./assets/hero-dark.svg" width="100%">
-  </picture>
+  <img alt="AGY Harness Kit — Antigravity 確定性安全護欄、5 層 Skill/MCP 安全掃描與 Context 節流套件" src="./assets/hero.png" width="100%">
 
   <p>
     <a href="https://github.com/trexstudio-bot/agy-harness-kit/releases/tag/v3.8.0"><img src="https://img.shields.io/badge/release-v3.8.0-0284C7?style=flat-square" alt="Release v3.8.0"></a>
-    <a href="https://github.com/trexstudio-bot/agy-harness-kit/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/trexstudio-bot/agy-harness-kit/ci.yml?branch=main&label=CI&style=flat-square" alt="CI Status"></a>
+    <a href="https://github.com/trexstudio-bot/agy-harness-kit/actions/workflows/ci.yml"><img src="https://github.com/trexstudio-bot/agy-harness-kit/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI Status"></a>
     <img src="https://img.shields.io/badge/python-3.9%2B%20stdlib%20only-059669?style=flat-square" alt="Python 3.9+ stdlib only">
     <img src="https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows-475569?style=flat-square" alt="Cross-platform">
+    <img src="https://img.shields.io/badge/locales-9%20languages-0EA5E9?style=flat-square" alt="9 Languages">
     <a href="../LICENSE"><img src="https://img.shields.io/badge/license-MIT-7C3AED?style=flat-square" alt="MIT License"></a>
   </p>
 
@@ -48,6 +45,14 @@
 | **3. Agent 刪除測試或加入 `@ts-ignore` 假裝通過** | `Stop` 閘門抓出被刪測試檔、新增 `@ts-ignore` / `pytest.mark.skip`、語法與 AST 重複，並執行 `tsc` / `pyright` / `cargo check` / `go vet` | **`agy-harness`** |
 | **4. Context 腐化與無上限 `git log` / `rg` / >64 KB 傾倒** | 單進程自動收斂指令（`git log -n 30 --oneline`）+ 環境變數脫敏 FTS5 MCP 沙盒（節省約 94%）+ 1M 視窗計量（`neon`、`helium`、`carbon`、`hydrogen`） | **`context-mode`** *（與 `agy-harness` 同進程執行）* |
 
+### 第一次來到這個 Repo？10 秒選擇起步路線
+
+| 目標 | 建議路線 | 指令 / 入口 |
+| :--- | :--- | :--- |
+| **只想先掃描第三方 Skill** | 單裝 **`skill-guard`**（5 層掃描防投毒） | `./install.sh --plugins skill-guard --lang zh-TW` |
+| **日常防外洩＋反作弊＋省 Token** | 安裝 **3 個外掛**（單進程 `PreToolUse`） | `./install.sh --lang zh-TW` |
+| **想先了解架構與安全模型** | 先看下方流程圖與威脅模型 | [安全說明](../SECURITY.md) · [版本紀錄](../CHANGELOG.md) |
+
 ---
 
 <a id="workflow"></a>
@@ -56,11 +61,7 @@
 每一輪對話依序經過**5 階段確定性流水線**，而第三方供應鏈掃描與進階技能平時不佔常駐 token，僅在需要時載入：
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./assets/workflow-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="./assets/workflow-light.svg">
-    <img alt="AGY Harness Kit 5 階段生命週期工作流程" src="./assets/workflow-dark.svg" width="100%">
-  </picture>
+  <img alt="AGY Harness Kit 5 階段生命週期工作流程" src="./assets/workflow.png" width="100%">
 </p>
 
 | 階段 | Hook / 入口 | 執行內容 | 典型耗時 |
@@ -80,15 +81,15 @@
   <thead>
     <tr>
       <th width="33%" align="center">
-        <img src="../plugins/agy-harness/assets/logo.svg" width="48" height="48" alt="AGY Agent Harness"><br>
+        <img src="./assets/logo-agy-harness.png" width="48" height="48" alt="AGY Agent Harness"><br>
         <strong><code>agy-harness</code></strong> <code>v3.8.0</code>
       </th>
       <th width="33%" align="center">
-        <img src="../plugins/skill-guard/assets/logo.svg" width="48" height="48" alt="Skill Guard"><br>
+        <img src="./assets/logo-skill-guard.png" width="48" height="48" alt="Skill Guard"><br>
         <strong><code>skill-guard</code></strong> <code>v3.1.0</code>
       </th>
       <th width="33%" align="center">
-        <img src="../plugins/context-mode/assets/logo.svg" width="48" height="48" alt="Context Mode"><br>
+        <img src="./assets/logo-context-mode.png" width="48" height="48" alt="Context Mode"><br>
         <strong><code>context-mode</code></strong> <code>v2.5.0</code>
       </th>
     </tr>

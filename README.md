@@ -1,15 +1,14 @@
 <div align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/hero-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="./docs/assets/hero-light.svg">
-    <img alt="AGY Harness Kit — Deterministic safety guardrails, 5-layer skill/MCP security, and context-rot throttling for Antigravity" src="./docs/assets/hero-dark.svg" width="100%">
-  </picture>
+  <a href="https://github.com/trexstudio-bot/agy-harness-kit/releases/tag/v3.8.0">
+    <img alt="AGY Harness Kit v3.8.0 — Deterministic post-trust guardrails, 5-layer skill/MCP security, and context-rot throttling for Antigravity" src="./docs/assets/hero.png" width="100%">
+  </a>
 
   <p>
     <a href="https://github.com/trexstudio-bot/agy-harness-kit/releases/tag/v3.8.0"><img src="https://img.shields.io/badge/release-v3.8.0-0284C7?style=flat-square" alt="Release v3.8.0"></a>
-    <a href="https://github.com/trexstudio-bot/agy-harness-kit/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/trexstudio-bot/agy-harness-kit/ci.yml?branch=main&label=CI&style=flat-square" alt="CI Status"></a>
+    <a href="https://github.com/trexstudio-bot/agy-harness-kit/actions/workflows/ci.yml"><img src="https://github.com/trexstudio-bot/agy-harness-kit/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI Status"></a>
     <img src="https://img.shields.io/badge/python-3.9%2B%20stdlib%20only-059669?style=flat-square" alt="Python 3.9+ stdlib only">
     <img src="https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows-475569?style=flat-square" alt="Cross-platform">
+    <img src="https://img.shields.io/badge/locales-9%20languages-0EA5E9?style=flat-square" alt="9 Languages">
     <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-7C3AED?style=flat-square" alt="MIT License"></a>
   </p>
 
@@ -37,16 +36,50 @@
 
 ---
 
-## Stop the 4 Real Agent Disasters Before They Happen
+## New Here? Start in 10 Seconds
 
-Prompt rules alone are easy for an agent to forget under long context or untrusted instructions. **AGY Harness Kit** is the **post-trust defense layer** complementing Antigravity 2.43.1+'s native Workspace Trust (Restricted Mode): it enforces secret blocks, output hygiene, supply-chain scanning, and anti-shortcut verification in **single-process deterministic lifecycle hooks** (~39 ms median, zero Python third-party dependencies, 7 lines always-on). Pair with native **`/btw`** (side questions without polluting L1), **`/rewind`** (double-Esc rollback), and per-turn **`/diff`**.
+Prompt rules alone get forgotten under long context or untrusted repos. **AGY Harness Kit** is a lightweight, zero-pip-dependency **post-trust defense layer** for **Google Antigravity 2.43.1+**. It enforces secret blocks, supply-chain scanning, output throttling, and anti-shortcut verification inside **deterministic lifecycle hooks** — so safety never relies on the model remembering to behave.
 
-| Real Fear | Immediate Deterministic Defense | Entry Point |
+<table>
+  <thead>
+    <tr>
+      <th width="33%" align="left">Just Checking Security?</th>
+      <th width="33%" align="left">Want Full Daily Protection?</th>
+      <th width="33%" align="left">Evaluating the Repo First?</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td valign="top">
+        Scan any third-party skill, archive, or MCP server <strong>before</strong> installing it.<br><br>
+        <code>./install.sh --plugins skill-guard</code><br>
+        <a href="#the-three-plugins">Meet <code>skill-guard</code> →</a>
+      </td>
+      <td valign="top">
+        Install all 3 plugins with <strong>single-process</strong> <code>PreToolUse</code> (~39 ms median) &amp; 9-locale support.<br><br>
+        <code>./install.sh</code><br>
+        <a href="#30-second-quick-start">30-second Quick Start →</a>
+      </td>
+      <td valign="top">
+        Inspect the 5-stage pipeline, real interception logs, and threat model — zero hidden magic.<br><br>
+        <a href="#how-the-workflow-works">Workflow Diagram →</a><br>
+        <a href="./SECURITY.md">Security &amp; Threat Model →</a>
+      </td>
+    </tr>
+  </tbody>
+</table>
+
+### Without vs. With AGY Harness Kit
+
+| Real Fear | Without Hooks (Prompts Only) | With AGY Harness Kit (`v3.8.0`) |
 | :--- | :--- | :--- |
-| **1. Poisoned skills stealing passwords (e.g., Dec 2026 LeaderboardCoup / `skills.sh`)** | 5-layer pre-install scanner (Python AST + JS/TS taint, dropper/LOLBin rules, MCP SHA-256 pinning, fail-closed `--stage`) **before** any third-party skill runs | **`skill-guard`** *(zero-friction standalone entry point)* |
-| **2. Silent `.env`, SSH key, or API-token leaks** | `PreToolUse` hard `DENY` / `FORCE_ASK` blocks destructive shell ops, Docker escapes, browser credential stores, and `~/.ssh` / `.env` reads before execution | **`agy-harness`** |
-| **3. Agent deleting tests or dropping `@ts-ignore` to fake green CI** | `Stop` gate catches deleted test files, new `@ts-ignore` / `pytest.mark.skip`, syntax/AST duplicates, and runs Trust-Gate typecheckers (`tsc`, `pyright`, `cargo check`, `go vet`) | **`agy-harness`** |
-| **4. Context rot & runaway `git log` / `rg` / >64 KB dumps** | Single-process auto-bounding (`git log -n 30 --oneline`) + env-scrubbed FTS5 MCP sandbox (`94%` cut) + 1M-window metering (`neon`, `helium`, `carbon`, `hydrogen`) | **`context-mode`** *(in-process with `agy-harness`)* |
+| **1. Poisoned skills stealing passwords** *(e.g. Dec 2026 LeaderboardCoup / `skills.sh`)* | Agent trusts `SKILL.md` and may run embedded droppers | **`skill-guard`** runs 5-layer AST, taint, LOLBin &amp; MCP SHA-256 scan + fail-closed `--stage` **before** install |
+| **2. Silent `.env`, SSH key, or token leaks** | Long context overrides "don't read `.env`" reminders | **`agy-harness`** hard-blocks (`DENY` / `FORCE_ASK`) destructive shell, Docker escapes &amp; key reads pre-execution |
+| **3. Deleted tests or `@ts-ignore` to fake green CI** | Model suppresses errors instead of fixing root causes | **`Stop` gate** catches deleted tests, new `@ts-ignore` / `pytest.mark.skip`, AST dupes &amp; runs real typecheckers |
+| **4. Context rot from huge `git log` / `rg` / logs** | Multi-MB dumps flood L1 and spike token spend | **`context-mode`** auto-bounds (`git log -n 30 --oneline`) in-process + FTS5 sandbox (`~94%` cut) + 1M metering |
+
+> [!TIP]
+> Pair with Antigravity 2.43.1+'s native Workspace Trust (Restricted Mode), **`/btw`** (side questions without polluting L1), **`/rewind`** (double-Esc rollback), and per-turn **`/diff`**.
 
 ---
 
@@ -55,11 +88,7 @@ Prompt rules alone are easy for an agent to forget under long context or untrust
 Every turn flows through a **5-stage deterministic pipeline** (top), while third-party supply-chain scans and specialized skills stay completely out of idle context until needed (bottom):
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/workflow-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="./docs/assets/workflow-light.svg">
-    <img alt="AGY Harness Kit End-to-End 5-Stage Lifecycle Workflow and On-Demand Sidecars" src="./docs/assets/workflow-dark.svg" width="100%">
-  </picture>
+  <img alt="AGY Harness Kit End-to-End 5-Stage Lifecycle Workflow and On-Demand Sidecars" src="./docs/assets/workflow.png" width="100%">
 </p>
 
 ### Step-by-Step Lifecycle Breakdown
@@ -94,15 +123,15 @@ flowchart LR
   <thead>
     <tr>
       <th width="33%" align="center">
-        <img src="./plugins/agy-harness/assets/logo.svg" width="48" height="48" alt="AGY Agent Harness"><br>
+        <img src="./docs/assets/logo-agy-harness.png" width="48" height="48" alt="AGY Agent Harness"><br>
         <strong><code>agy-harness</code></strong> <code>v3.8.0</code>
       </th>
       <th width="33%" align="center">
-        <img src="./plugins/skill-guard/assets/logo.svg" width="48" height="48" alt="Skill Guard"><br>
+        <img src="./docs/assets/logo-skill-guard.png" width="48" height="48" alt="Skill Guard"><br>
         <strong><code>skill-guard</code></strong> <code>v3.1.0</code>
       </th>
       <th width="33%" align="center">
-        <img src="./plugins/context-mode/assets/logo.svg" width="48" height="48" alt="Context Mode"><br>
+        <img src="./docs/assets/logo-context-mode.png" width="48" height="48" alt="Context Mode"><br>
         <strong><code>context-mode</code></strong> <code>v2.5.0</code>
       </th>
     </tr>

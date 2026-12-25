@@ -1,15 +1,12 @@
 <div align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./assets/hero-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="./assets/hero-light.svg">
-    <img alt="AGY Harness Kit — Protecciones deterministas, seguridad Skill/MCP en 5 capas y control de contexto para Antigravity" src="./assets/hero-dark.svg" width="100%">
-  </picture>
+  <img alt="AGY Harness Kit — Protecciones deterministas, seguridad Skill/MCP en 5 capas y control de contexto para Antigravity" src="./assets/hero.png" width="100%">
 
   <p>
     <a href="https://github.com/trexstudio-bot/agy-harness-kit/releases/tag/v3.8.0"><img src="https://img.shields.io/badge/release-v3.8.0-0284C7?style=flat-square" alt="Release v3.8.0"></a>
-    <a href="https://github.com/trexstudio-bot/agy-harness-kit/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/trexstudio-bot/agy-harness-kit/ci.yml?branch=main&label=CI&style=flat-square" alt="CI Status"></a>
+    <a href="https://github.com/trexstudio-bot/agy-harness-kit/actions/workflows/ci.yml"><img src="https://github.com/trexstudio-bot/agy-harness-kit/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI Status"></a>
     <img src="https://img.shields.io/badge/python-3.9%2B%20stdlib%20only-059669?style=flat-square" alt="Python 3.9+ stdlib only">
     <img src="https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows-475569?style=flat-square" alt="Cross-platform">
+    <img src="https://img.shields.io/badge/locales-9%20languages-0EA5E9?style=flat-square" alt="9 Languages">
     <a href="../LICENSE"><img src="https://img.shields.io/badge/license-MIT-7C3AED?style=flat-square" alt="MIT License"></a>
   </p>
 
@@ -48,6 +45,14 @@ Las instrucciones en prompt se olvidan bajo contexto largo o archivos no confiab
 | **3. Agentes que borran tests o añaden `@ts-ignore` para fingir verde** | La puerta `Stop` detecta tests borrados, nuevos `@ts-ignore` / `pytest.mark.skip`, duplicados AST/sintaxis y ejecuta `tsc`, `pyright`, `cargo check`, `go vet` | **`agy-harness`** |
 | **4. Degradación de contexto y volcados de `git log` / `rg` / >64 KB** | Acotado automático en el mismo proceso (`git log -n 30 --oneline`) + sandbox MCP FTS5 sin secretos (recorte ~94%) + medición 1M (`neon`, `helium`, `carbon`, `hydrogen`) | **`context-mode`** *(en proceso con `agy-harness`)* |
 
+### ¿Primera vez en este repo? Elige tu ruta en 10 segundos
+
+| Objetivo | Ruta recomendada | Comando / enlace |
+| :--- | :--- | :--- |
+| **Solo escanear skills de terceros** | **`skill-guard`** independiente (5 capas) | `./install.sh --plugins skill-guard --lang es` |
+| **Seguridad diaria + ahorro de tokens** | **Los 3 plugins** (`PreToolUse` en 1 proceso) | `./install.sh --lang es` |
+| **Evaluar arquitectura y seguridad primero** | Revisa el flujo de 5 etapas y el modelo | [SECURITY.md](../SECURITY.md) · [CHANGELOG.md](../CHANGELOG.md) |
+
 ---
 
 <a id="workflow"></a>
@@ -56,11 +61,7 @@ Las instrucciones en prompt se olvidan bajo contexto largo o archivos no confiab
 Cada turno atraviesa una **tubería determinista de 5 etapas**, mientras los escaneos y skills especializadas permanecen en 0 tokens hasta que se necesitan:
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./assets/workflow-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="./assets/workflow-light.svg">
-    <img alt="Flujo de ciclo de vida de 5 etapas de AGY Harness Kit" src="./assets/workflow-dark.svg" width="100%">
-  </picture>
+  <img alt="Flujo de ciclo de vida de 5 etapas de AGY Harness Kit" src="./assets/workflow.png" width="100%">
 </p>
 
 | Etapa | Hook / entrada | Qué ocurre | Coste típico |
@@ -80,15 +81,15 @@ Cada turno atraviesa una **tubería determinista de 5 etapas**, mientras los esc
   <thead>
     <tr>
       <th width="33%" align="center">
-        <img src="../plugins/agy-harness/assets/logo.svg" width="48" height="48" alt="AGY Agent Harness"><br>
+        <img src="./assets/logo-agy-harness.png" width="48" height="48" alt="AGY Agent Harness"><br>
         <strong><code>agy-harness</code></strong> <code>v3.8.0</code>
       </th>
       <th width="33%" align="center">
-        <img src="../plugins/skill-guard/assets/logo.svg" width="48" height="48" alt="Skill Guard"><br>
+        <img src="./assets/logo-skill-guard.png" width="48" height="48" alt="Skill Guard"><br>
         <strong><code>skill-guard</code></strong> <code>v3.1.0</code>
       </th>
       <th width="33%" align="center">
-        <img src="../plugins/context-mode/assets/logo.svg" width="48" height="48" alt="Context Mode"><br>
+        <img src="./assets/logo-context-mode.png" width="48" height="48" alt="Context Mode"><br>
         <strong><code>context-mode</code></strong> <code>v2.5.0</code>
       </th>
     </tr>

@@ -1,15 +1,12 @@
 <div align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./assets/hero-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="./assets/hero-light.svg">
-    <img alt="AGY Harness Kit — Antigravity 向け決定論的ガードレール、5 層 Skill/MCP セキュリティとコンテキスト制御" src="./assets/hero-dark.svg" width="100%">
-  </picture>
+  <img alt="AGY Harness Kit — Antigravity 向け決定論的ガードレール、5 層 Skill/MCP セキュリティとコンテキスト制御" src="./assets/hero.png" width="100%">
 
   <p>
     <a href="https://github.com/trexstudio-bot/agy-harness-kit/releases/tag/v3.8.0"><img src="https://img.shields.io/badge/release-v3.8.0-0284C7?style=flat-square" alt="Release v3.8.0"></a>
-    <a href="https://github.com/trexstudio-bot/agy-harness-kit/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/trexstudio-bot/agy-harness-kit/ci.yml?branch=main&label=CI&style=flat-square" alt="CI Status"></a>
+    <a href="https://github.com/trexstudio-bot/agy-harness-kit/actions/workflows/ci.yml"><img src="https://github.com/trexstudio-bot/agy-harness-kit/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI Status"></a>
     <img src="https://img.shields.io/badge/python-3.9%2B%20stdlib%20only-059669?style=flat-square" alt="Python 3.9+ stdlib only">
     <img src="https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows-475569?style=flat-square" alt="Cross-platform">
+    <img src="https://img.shields.io/badge/locales-9%20languages-0EA5E9?style=flat-square" alt="9 Languages">
     <a href="../LICENSE"><img src="https://img.shields.io/badge/license-MIT-7C3AED?style=flat-square" alt="MIT License"></a>
   </p>
 
@@ -48,6 +45,14 @@
 | **3. テスト削除や `@ts-ignore` による偽のグリーン CI** | `Stop` ゲートがテスト削除・新規 `@ts-ignore` / `pytest.mark.skip`・構文／AST 重複を検知し、`tsc` / `pyright` / `cargo check` / `go vet` を実行 | **`agy-harness`** |
 | **4. コンテキスト肥大化と無制限 `git log` / `rg` / >64 KB 出力** | 同一プロセス内で自動上限適用（`git log -n 30 --oneline`）+ 環境変数洗浄済み FTS5 MCP サンドボックス（約 94% 削減）+ 1M モデル計測（`neon`、`helium`、`carbon`、`hydrogen`） | **`context-mode`** *（`agy-harness` と同プロセス実行）* |
 
+### 初めてこの Repo を訪れた方へ（10 秒で選ぶ開始ルート）
+
+| 目的 | おすすめルート | コマンド / リンク |
+| :--- | :--- | :--- |
+| **外部 Skill を導入前にスキャンしたい** | **`skill-guard`** 単体導入（5 層スキャン） | `./install.sh --plugins skill-guard --lang ja` |
+| **毎日の漏洩防止＋検証＋節約をまとめて導入** | **3 プラグイン一括**（単一プロセス `PreToolUse`） | `./install.sh --lang ja` |
+| **まず設計と脅威モデルを確認したい** | 下のフロー図とセキュリティ文書を参照 | [SECURITY.md](../SECURITY.md) · [CHANGELOG.md](../CHANGELOG.md) |
+
 ---
 
 <a id="workflow"></a>
@@ -56,11 +61,7 @@
 すべてのターンは **5 段階の決定論的パイプライン** を通過し、サプライチェーン検証や専門スキルは必要時までアイドルコンテキストを消費しません。
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./assets/workflow-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="./assets/workflow-light.svg">
-    <img alt="AGY Harness Kit 5 段階ライフサイクルワークフロー" src="./assets/workflow-dark.svg" width="100%">
-  </picture>
+  <img alt="AGY Harness Kit 5 段階ライフサイクルワークフロー" src="./assets/workflow.png" width="100%">
 </p>
 
 | 段階 | フック / 入口 | 処理内容 | 目安時間 |
@@ -80,15 +81,15 @@
   <thead>
     <tr>
       <th width="33%" align="center">
-        <img src="../plugins/agy-harness/assets/logo.svg" width="48" height="48" alt="AGY Agent Harness"><br>
+        <img src="./assets/logo-agy-harness.png" width="48" height="48" alt="AGY Agent Harness"><br>
         <strong><code>agy-harness</code></strong> <code>v3.8.0</code>
       </th>
       <th width="33%" align="center">
-        <img src="../plugins/skill-guard/assets/logo.svg" width="48" height="48" alt="Skill Guard"><br>
+        <img src="./assets/logo-skill-guard.png" width="48" height="48" alt="Skill Guard"><br>
         <strong><code>skill-guard</code></strong> <code>v3.1.0</code>
       </th>
       <th width="33%" align="center">
-        <img src="../plugins/context-mode/assets/logo.svg" width="48" height="48" alt="Context Mode"><br>
+        <img src="./assets/logo-context-mode.png" width="48" height="48" alt="Context Mode"><br>
         <strong><code>context-mode</code></strong> <code>v2.5.0</code>
       </th>
     </tr>

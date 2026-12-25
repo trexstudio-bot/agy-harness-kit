@@ -1,15 +1,12 @@
 <div align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./assets/hero-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="./assets/hero-light.svg">
-    <img alt="AGY Harness Kit — Deterministische Leitplanken, 5-Stufen-Skill/MCP-Sicherheit und Kontextsteuerung für Antigravity" src="./assets/hero-dark.svg" width="100%">
-  </picture>
+  <img alt="AGY Harness Kit — Deterministische Leitplanken, 5-Stufen-Skill/MCP-Sicherheit und Kontextsteuerung für Antigravity" src="./assets/hero.png" width="100%">
 
   <p>
     <a href="https://github.com/trexstudio-bot/agy-harness-kit/releases/tag/v3.8.0"><img src="https://img.shields.io/badge/release-v3.8.0-0284C7?style=flat-square" alt="Release v3.8.0"></a>
-    <a href="https://github.com/trexstudio-bot/agy-harness-kit/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/trexstudio-bot/agy-harness-kit/ci.yml?branch=main&label=CI&style=flat-square" alt="CI Status"></a>
+    <a href="https://github.com/trexstudio-bot/agy-harness-kit/actions/workflows/ci.yml"><img src="https://github.com/trexstudio-bot/agy-harness-kit/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI Status"></a>
     <img src="https://img.shields.io/badge/python-3.9%2B%20stdlib%20only-059669?style=flat-square" alt="Python 3.9+ stdlib only">
     <img src="https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows-475569?style=flat-square" alt="Cross-platform">
+    <img src="https://img.shields.io/badge/locales-9%20languages-0EA5E9?style=flat-square" alt="9 Languages">
     <a href="../LICENSE"><img src="https://img.shields.io/badge/license-MIT-7C3AED?style=flat-square" alt="MIT License"></a>
   </p>
 
@@ -48,6 +45,14 @@ Reine Prompt-Regeln gehen bei langem Kontext oder nicht vertrauenswürdigen Repo
 | **3. Agent löscht Tests oder setzt `@ts-ignore` für grüne CI** | `Stop`-Gate erkennt gelöschte Tests, neue `@ts-ignore` / `pytest.mark.skip`, Syntax-/AST-Duplikate und führt `tsc`, `pyright`, `cargo check`, `go vet` aus | **`agy-harness`** |
 | **4. Context-Rot & unbegrenzte `git log` / `rg` / >64-KB-Dumps** | In-Process-Begrenzung (`git log -n 30 --oneline`) + bereinigte FTS5-MCP-Sandbox (~94 % Reduktion) + 1M-Messung (`neon`, `helium`, `carbon`, `hydrogen`) | **`context-mode`** *(in-process mit `agy-harness`)* |
 
+### Neu in diesem Repo? In 10 Sekunden den richtigen Start wählen
+
+| Ziel | Empfohlener Weg | Befehl / Link |
+| :--- | :--- | :--- |
+| **Nur fremde Skills vorab scannen** | **`skill-guard`** einzeln (5-Stufen-Scan) | `./install.sh --plugins skill-guard --lang de` |
+| **Täglicher Schutz + weniger Tokens** | **Alle 3 Plugins** (`PreToolUse` in 1 Prozess) | `./install.sh --lang de` |
+| **Zuerst Architektur &amp; Sicherheit prüfen** | Ablaufdiagramm &amp; Bedrohungsmodell ansehen | [SECURITY.md](../SECURITY.md) · [CHANGELOG.md](../CHANGELOG.md) |
+
 ---
 
 <a id="workflow"></a>
@@ -56,11 +61,7 @@ Reine Prompt-Regeln gehen bei langem Kontext oder nicht vertrauenswürdigen Repo
 Jeder Turn durchläuft eine **5-stufige deterministische Pipeline**, während Supply-Chain-Scans und Spezial-Skills im Leerlauf 0 Tokens belegen:
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./assets/workflow-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="./assets/workflow-light.svg">
-    <img alt="5-stufiger Lebenszyklus-Workflow von AGY Harness Kit" src="./assets/workflow-dark.svg" width="100%">
-  </picture>
+  <img alt="5-stufiger Lebenszyklus-Workflow von AGY Harness Kit" src="./assets/workflow.png" width="100%">
 </p>
 
 | Stufe | Hook / Einstieg | Ablauf | Typische Zeit |
@@ -80,15 +81,15 @@ Jeder Turn durchläuft eine **5-stufige deterministische Pipeline**, während Su
   <thead>
     <tr>
       <th width="33%" align="center">
-        <img src="../plugins/agy-harness/assets/logo.svg" width="48" height="48" alt="AGY Agent Harness"><br>
+        <img src="./assets/logo-agy-harness.png" width="48" height="48" alt="AGY Agent Harness"><br>
         <strong><code>agy-harness</code></strong> <code>v3.8.0</code>
       </th>
       <th width="33%" align="center">
-        <img src="../plugins/skill-guard/assets/logo.svg" width="48" height="48" alt="Skill Guard"><br>
+        <img src="./assets/logo-skill-guard.png" width="48" height="48" alt="Skill Guard"><br>
         <strong><code>skill-guard</code></strong> <code>v3.1.0</code>
       </th>
       <th width="33%" align="center">
-        <img src="../plugins/context-mode/assets/logo.svg" width="48" height="48" alt="Context Mode"><br>
+        <img src="./assets/logo-context-mode.png" width="48" height="48" alt="Context Mode"><br>
         <strong><code>context-mode</code></strong> <code>v2.5.0</code>
       </th>
     </tr>
