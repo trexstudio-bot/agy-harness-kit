@@ -1800,7 +1800,8 @@ def main() -> int:
         ("run_command", {"CommandLine": r"\sh -c 'rm -rf /'"}, "deny"),
         ("run_command", {"CommandLine": 'sed -n p .e"n"v'}, "force_ask"),
         ("run_command", {"CommandLine": 'sed -n p ~/."s"sh/i"d"_rsa'}, "deny"),
-        ("run_command", {"CommandLine": r"cat .\env"}, "force_ask"),
+        ("run_command", {"CommandLine": r"cat .\.env"}, "force_ask"),
+        *([("run_command", {"CommandLine": r"cat .\env"}, "force_ask")] if os.name != "nt" else []),
         ("run_command", {"CommandLine": "p=/; q=$p; rm -rf $q"}, "deny"),
         ("run_command", {"CommandLine": 'node -e "require(\\"child_process\\").exec(\\"rm -rf /\\")"'}, "deny"),
         ("run_command", {"CommandLine": "node -e 'require(\"child_process\").execFile(\"rm\", [\"-rf\", \"/\"])'"}, "deny"),
@@ -1880,13 +1881,14 @@ def main() -> int:
             f"r={r_big}",
         )
 
-        # Non-ASCII & arrow/space filenames in Stop check
+        # Non-ASCII & arrow/space filenames in Stop check (NTFS forbids '>' in filenames)
         uni_ws = aud / "uni_ws"
         uni_ws.mkdir()
         subprocess.run(["git", "init", "-q"], cwd=str(uni_ws), check=True)
-        (uni_ws / "測試 -> 檔案.py").write_text("def broken(:\n    pass\n", encoding="utf-8")
+        uni_name = "測試 檔案.py" if os.name == "nt" else "測試 -> 檔案.py"
+        (uni_ws / uni_name).write_text("def broken(:\n    pass\n", encoding="utf-8")
         r_uni = run("stop_verify.py", {"cwd": str(uni_ws), "workspacePaths": [str(uni_ws)], "terminationReason": "NO_TOOL_CALL"})
-        check("audit stop_verify: non-ASCII & arrow filename caught cleanly", r_uni.get("decision") == "continue" and "測試 -> 檔案.py" in r_uni.get("reason", ""), f"r={r_uni}")
+        check("audit stop_verify: non-ASCII & arrow filename caught cleanly", r_uni.get("decision") == "continue" and uni_name in r_uni.get("reason", ""), f"r={r_uni}")
 
         # Compose v2 deploy.resources.limits + '#' inside quotes + :ro /etc/localtime mount allowed
         comp_ws = aud / "comp_ws"
